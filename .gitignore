@@ -1,0 +1,36 @@
+# Secrets, Private Signing Keys & License Database (NEVER COMMIT)
+admin_tool/private_seed.json
+admin_tool/license_admin.db
+admin_tool/KeyGen_Admin.exe
+*.qkey
+*.db
+*.sqlite*
+
+# Python / Virtualenv / Cache
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Build Artifacts & Packaged Releases
+build/
+dist/
+release_v*/
+*.exe
+*.zip
+*.log
+
+# User Input / Generated Word & Excel Outputs
+data/
+output/
+*.docx
+!assets/templates/LBG_Mau.docx
+*.xlsx
+*.tmp
+
+# OS / IDE Files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

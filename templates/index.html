@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto Ghép Giáo Án Tuần (1-Click)</title>
+  <link rel="icon" type="image/png" href="/static/app_icon.png" />
+  <style>
+    :root {
+      --bg: #f4f7fb;
+      --card: #ffffff;
+      --primary: #1d4ed8;
+      --primary-hover: #1e40af;
+      --success: #15803d;
+      --warn-bg: #fff7ed;
+      --warn-text: #c2410c;
+      --border: #dce4f0;
+      --text: #1e293b;
+      --muted: #64748b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container {
+      max-width: 1120px;
+      margin: 24px auto;
+      padding: 0 16px 48px;
+    }
+    .header {
+      background: linear-gradient(135deg, #1e3a8a, #2563eb);
+      color: #fff;
+      padding: 22px 26px;
+      border-radius: 14px;
+      box-shadow: 0 8px 24px rgba(30, 58, 138, 0.16);
+      margin-bottom: 20px;
+    }
+    .header h1 { margin: 0 0 6px; font-size: 22px; }
+    .header p { margin: 0; opacity: 0.92; font-size: 14px; }
+    .tabs {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 16px;
+    }
+    .tab-btn {
+      padding: 10px 18px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      cursor: pointer;
+      font-weight: 600;
+      color: var(--muted);
+      transition: all 0.15s;
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 18px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+    }
+    @media (max-width: 780px) { .grid-2 { grid-template-columns: 1fr; } }
+    label {
+      display: block;
+      font-weight: 600;
+      font-size: 13px;
+      margin-bottom: 5px;
+      color: #334155;
+    }
+    input[type="text"], input[type="number"], select {
+      width: 100%;
+      padding: 9px 12px;
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      font-size: 14px;
+      background: #fff;
+    }
+    input[type="file"] {
+      width: 100%;
+      padding: 10px;
+      border: 1px dashed #94a3b8;
+      border-radius: 8px;
+      background: #f8fafc;
+      font-size: 13px;
+    }
+    .options {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-top: 14px;
+      padding-top: 12px;
+      border-top: 1px solid #eef2f6;
+    }
+    .opt-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 13.5px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 18px;
+      align-items: center;
+    }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 12px 22px;
+      font-size: 15px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      transition: background 0.15s, transform 0.08s;
+      text-decoration: none;
+    }
+    .btn:active { transform: scale(0.99); }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover { background: var(--primary-hover); }
+    .btn-secondary { background: #e2e8f0; color: #1e293b; }
+    .btn-secondary:hover { background: #cbd5e1; }
+    .btn-success { background: var(--success); color: #fff; }
+    .btn-success:hover { background: #166534; }
+    .file-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .pill {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+    .pill.bad {
+      background: #fef2f2;
+      color: #b91c1c;
+      border-color: #fecaca;
+    }
+    .status-box {
+      padding: 12px 16px;
+      border-radius: 10px;
+      margin-top: 14px;
+      font-size: 14px;
+      display: none;
+    }
+    .status-box.ok { background: #f0fdf4; border: 1px solid #bbf7d0; color: #166534; display: block; }
+    .status-box.err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; display: block; }
+    .status-box.loading { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; display: block; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 12px;
+    }
+    th, td {
+      border: 1px solid #e2e8f0;
+      padding: 7px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: #334155;
+    }
+    tr.warn-row td { background: var(--warn-bg); }
+    .badge {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .b-insert { background: #dcfce7; color: #166534; }
+    .b-merge { background: #e0f2fe; color: #0369a1; }
+    .b-gvbm { background: #f1f5f9; color: #475569; }
+    .b-miss { background: #fee2e2; color: #b91c1c; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="header">
+    <h1>Auto Ghép Giáo Án Tuần Word (1-Click)</h1>
+    <p>Căn cứ định dạng Tuần 1, tự động lấy bài học từ các file môn học ghép vào đúng thứ tự Thứ Hai → Thứ Sáu theo Lịch báo giảng (giữ nguyên 100% bảng biểu, màu sắc, hình ảnh).</p>
+  </div>
+
+  <div class="tabs">
+    <button class="tab-btn active" id="tabLocalBtn" onclick="switchTab('local')">⚡ Chế độ 1-Click Nhanh (Tự quét thư mục trên máy)</button>
+    <button class="tab-btn" id="tabUploadBtn" onclick="switchTab('upload')">📂 Chọn / Kéo-Thả File Word Tùy Ý</button>
+  </div>
+
+  <!-- TAB 1: LOCAL 1-CLICK -->
+  <div id="panelLocal" class="card">
+    <div class="grid-2">
+      <div>
+        <label for="weekNum">Chọn Tuần cần tạo (1 - 35)</label>
+        <input type="number" id="weekNum" min="1" max="35" value="2" onchange="scanWeek()" />
+      </div>
+      <div>
+        <label for="templatePath">1. File Tuần mẫu (.docx) — giữ bố cục trang trí chủ đạo</label>
+        <input type="text" id="templatePath" value="{{ default_template }}" />
+      </div>
+      <div>
+        <label for="lbgPath">File Word chứa Lịch báo giảng Tuần N</label>
+        <input type="text" id="lbgPath" value="" />
+      </div>
+      <div>
+        <label for="subjectsRoot">Thư mục chứa giáo án các môn học</label>
+        <input type="text" id="subjectsRoot" value="{{ default_subjects_root }}" />
+      </div>
+    </div>
+
+    <div style="margin-top:12px;">
+      <label>Các file môn học tự động tìm thấy:</label>
+      <div id="scannedFiles" class="file-pills"></div>
+    </div>
+
+    <div class="options">
+      <label class="opt-item"><input type="checkbox" id="normHeaders" checked /> Chuẩn hóa tiêu đề bài theo mẫu Tuần 1</label>
+      <label class="opt-item"><input type="checkbox" id="inclAppendix" checked /> Kèm Phụ lục Phiếu học tập (Khoa học...)</label>
+      <label class="opt-item"><input type="checkbox" id="inclDaoDuc" /> Chèn bài Đạo đức kể cả khi TKB ghi GVBM</label>
+      <label class="opt-item"><input type="checkbox" id="fixTkb" /> Tự sửa tên bài trên bảng Lịch báo giảng nếu bị lệch</label>
+      <label class="opt-item"><input type="checkbox" id="saveDocs" checked /> Lưu thêm bản hoàn chỉnh vào thư mục Documents</label>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn btn-primary" onclick="runLocalGenerate()">⚡ TẠO GIÁO ÁN TUẦN (1 CLICK)</button>
+      <button class="btn btn-secondary" onclick="scanWeek()">🔍 Quét lại file</button>
+      <a id="localDownloadBtn" class="btn btn-success hidden" href="#">⬇ Tải file Word về máy</a>
+    </div>
+    <div id="localStatus" class="status-box"></div>
+  </div>
+
+  <!-- TAB 2: UPLOAD -->
+  <div id="panelUpload" class="card hidden">
+    <div class="grid-2">
+      <div>
+        <label>1. File Tuần mẫu (.docx) — giữ bố cục trang trí chủ đạo</label>
+        <input type="file" id="upTemplate" accept=".docx" />
+      </div>
+      <div>
+        <label>2. File Word Lịch báo giảng Tuần N (.docx) *</label>
+        <input type="file" id="upLbg" accept=".docx" />
+      </div>
+    </div>
+    <div style="margin-top:14px;">
+      <label>3. Chọn tất cả các file Word môn học Tuần N (.docx) *</label>
+      <input type="file" id="upSubjects" accept=".docx" multiple />
+    </div>
+    <div class="options">
+      <label class="opt-item"><input type="checkbox" id="upNormHeaders" checked /> Chuẩn hóa tiêu đề bài theo mẫu Tuần 1</label>
+      <label class="opt-item"><input type="checkbox" id="upInclAppendix" checked /> Kèm Phụ lục Phiếu học tập</label>
+      <label class="opt-item"><input type="checkbox" id="upInclDaoDuc" /> Chèn bài Đạo đức kể cả khi TKB ghi GVBM</label>
+      <label class="opt-item"><input type="checkbox" id="upFixTkb" /> Tự sửa tên bài trên bảng Lịch báo giảng nếu bị lệch</label>
+    </div>
+    <div class="btn-row">
+      <button class="btn btn-primary" onclick="runUploadGenerate()">⚡ GHÉP & XUẤT FILE WORD (1 CLICK)</button>
+      <a id="uploadDownloadBtn" class="btn btn-success hidden" href="#">⬇ Tải file Word về máy</a>
+    </div>
+    <div id="uploadStatus" class="status-box"></div>
+  </div>
+
+  <!-- PREVIEW RESULT TABLE -->
+  <div id="resultCard" class="card hidden">
+    <h3 style="margin-top:0;" id="resultTitle">Chi tiết khớp bài từ Thứ Hai đến Thứ Sáu</h3>
+    <div id="resultStats" style="font-size:14px; color:#334155;"></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Dòng</th>
+            <th>Thứ / Ngày</th>
+            <th>Buổi - Tiết</th>
+            <th>Môn (TKB)</th>
+            <th>Tên bài trên TKB</th>
+            <th>Trạng thái</th>
+            <th>Bài học được ghép</th>
+          </tr>
+        </thead>
+        <tbody id="resultTbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- AUTHOR & ZALO QR FOOTER -->
+  <div class="card" style="display:flex; align-items:center; justify-content:space-between; gap:20px; border-left:4px solid #1d4ed8; padding:16px 22px;">
+    <div>
+      <div style="font-size:15px; color:#475569;">
+        Người viết tools: <strong style="color:#1e3a8a; font-size:17px;">Nguyễn Thanh</strong>
+      </div>
+      <div style="font-size:13px; color:#64748b; margin-top:4px;">
+        Auto Ghép Giáo Án Tuần Word (1-Click) • Quét mã QR Zalo bên phải để kết nối &amp; hỗ trợ sử dụng.
+      </div>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:14px; font-size:13px; color:#64748b; margin-top:6px;">
+        <span style="display:inline-flex; align-items:center; gap:6px;">
+          <img src="/static/gmail_icon.png" alt="Gmail" style="width:18px; height:14px; vertical-align:middle;" />
+          <span>Gmail:</span>
+          <a href="mailto:kim.shin.101991@gmail.com" style="color:#1d6fe8; text-decoration:underline; font-weight:600;">kim.shin.101991@gmail.com</a>
+        </span>
+        <span style="color:#cbd5e1;">•</span>
+        <span style="display:inline-flex; align-items:center; gap:6px;">
+          <img src="/static/facebook_icon.png" alt="Facebook" style="width:16px; height:16px; vertical-align:middle;" />
+          <span>Facebook:</span>
+          <a href="https://www.facebook.com/DeJay.Arthur" target="_blank" rel="noopener" style="color:#1d6fe8; text-decoration:underline; font-weight:600;">https://www.facebook.com/DeJay.Arthur</a>
+        </span>
+      </div>
+      <div style="display:flex; flex-wrap:wrap; align-items:center; gap:14px; font-size:13px; color:#64748b; margin-top:5px;">
+        <span style="display:inline-flex; align-items:center; gap:6px;">
+          <img src="/static/discord_icon.png" alt="Discord" style="width:16px; height:16px; vertical-align:middle;" />
+          <span>Discord:</span>
+          <a href="https://discord.com/users/1015906042795802674" target="_blank" rel="noopener" style="color:#1d6fe8; text-decoration:underline; font-weight:600;">https://discord.com/users/1015906042795802674</a>
+        </span>
+        <span style="color:#cbd5e1;">•</span>
+        <span style="display:inline-flex; align-items:center; gap:6px;">
+          <img src="/static/instagram_icon.png" alt="Instagram" style="width:16px; height:16px; vertical-align:middle;" />
+          <span>Instagram:</span>
+          <a href="https://www.instagram.com/harrykim1991/" target="_blank" rel="noopener" style="color:#1d6fe8; text-decoration:underline; font-weight:600;">https://www.instagram.com/harrykim1991/</a>
+        </span>
+      </div>
+      <div style="display:flex; align-items:center; gap:6px; font-size:13px; color:#64748b; margin-top:5px;">
+        <img src="/static/clock_icon.png" alt="Giờ làm việc" style="width:16px; height:16px; vertical-align:middle;" />
+        <span>Giờ làm việc :</span>
+        <strong style="color:#b45309;">14h00 - 22h00</strong>
+      </div>
+    </div>
+    <div style="text-align:center; background:#f8fafc; border:1px solid #cbd5e1; border-radius:10px; padding:8px; flex-shrink:0;">
+      <img src="/static/zalo_qr.png" alt="QR Zalo Nguyễn Thanh" style="width:104px; height:104px; display:block; border-radius:6px;" />
+      <div style="font-size:11.5px; font-weight:700; color:#1e3a8a; margin-top:4px;">Zalo: Nguyễn Thanh</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  function switchTab(tab) {
+    const isLocal = tab === 'local';
+    document.getElementById('panelLocal').classList.toggle('hidden', !isLocal);
+    document.getElementById('panelUpload').classList.toggle('hidden', isLocal);
+    document.getElementById('tabLocalBtn').classList.toggle('active', isLocal);
+    document.getElementById('tabUploadBtn').classList.toggle('active', !isLocal);
+  }
+
+  async function scanWeek() {
+    const week = document.getElementById('weekNum').value || 2;
+    const tpl = encodeURIComponent(document.getElementById('templatePath').value);
+    const root = encodeURIComponent(document.getElementById('subjectsRoot').value);
+    const resp = await fetch(`/api/scan_week?week=${week}&template_path=${tpl}&subjects_root=${root}`);
+    const data = await resp.json();
+    document.getElementById('lbgPath').value = data.lbg_path;
+    const box = document.getElementById('scannedFiles');
+    box.innerHTML = '';
+    const tplPill = document.createElement('span');
+    tplPill.className = data.template_exists ? 'pill' : 'pill bad';
+    tplPill.textContent = (data.template_exists ? '✓ ' : '✗ ') + 'Mẫu Tuần 1';
+    box.appendChild(tplPill);
+
+    const lbgPill = document.createElement('span');
+    lbgPill.className = data.lbg_exists ? 'pill' : 'pill bad';
+    lbgPill.textContent = (data.lbg_exists ? '✓ ' : '✗ ') + `Lịch báo giảng Tuần ${week}`;
+    box.appendChild(lbgPill);
+
+    if (data.subject_files.length === 0) {
+      const p = document.createElement('span');
+      p.className = 'pill bad';
+      p.textContent = `✗ Không thấy file môn học Tuần ${week}`;
+      box.appendChild(p);
+    } else {
+      data.subject_files.forEach(f => {
+        const p = document.createElement('span');
+        p.className = 'pill';
+        p.textContent = '✓ ' + f.name;
+        box.appendChild(p);
+      });
+    }
+  }
+
+  function renderResult(data) {
+    document.getElementById('resultCard').classList.remove('hidden');
+    document.getElementById('resultTitle').textContent = `Kết quả ghép: ${data.week_title || data.filename}`;
+    document.getElementById('resultStats').innerHTML =
+      `<b>Tổng:</b> ${data.total_slots} tiết | <b>Đã chèn bài:</b> ${data.inserted_lessons} | ` +
+      `<b>Gộp bài 2 tiết:</b> ${data.merged_slots} | <b>GVBM/ISMART/BDĐP:</b> ${data.placeholders} | ` +
+      `<b>Thiếu:</b> ${data.missing}`;
+
+    const tbody = document.getElementById('resultTbody');
+    tbody.innerHTML = '';
+    data.matches.forEach(m => {
+      const tr = document.createElement('tr');
+      if (m.warning && m.action !== 'merged_prev') tr.className = 'warn-row';
+      let badge = '<span class="badge b-gvbm">GVBM / Chờ</span>';
+      if (m.action === 'insert_lesson') badge = '<span class="badge b-insert">Đã chèn bài</span>';
+      else if (m.action === 'merged_prev') badge = '<span class="badge b-merge">Gộp tiết trước</span>';
+      else if (m.action === 'missing') badge = '<span class="badge b-miss">Thiếu file</span>';
+
+      const warnHtml = m.warning ? `<div style="color:#c2410c;font-size:12px;margin-top:2px;">⚠ ${m.warning}</div>` : '';
+      tr.innerHTML = `
+        <td>${m.row}</td>
+        <td>${m.day}</td>
+        <td>${m.session} - T${m.period}</td>
+        <td><b>${m.subject}</b></td>
+        <td>${m.tkb_lesson || ''}</td>
+        <td>${badge}</td>
+        <td>${m.matched_title || ''}${warnHtml}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  async function runLocalGenerate() {
+    const st = document.getElementById('localStatus');
+    const dl = document.getElementById('localDownloadBtn');
+    dl.classList.add('hidden');
+    st.className = 'status-box loading';
+    st.textContent = 'Đang ghép giáo án Word, giữ nguyên hình ảnh và định dạng...';
+
+    const payload = {
+      week: parseInt(document.getElementById('weekNum').value || '2', 10),
+      template_path: document.getElementById('templatePath').value,
+      lbg_path: document.getElementById('lbgPath').value,
+      subjects_root: document.getElementById('subjectsRoot').value,
+      normalize_headers: document.getElementById('normHeaders').checked,
+      include_appendix: document.getElementById('inclAppendix').checked,
+      include_dao_duc: document.getElementById('inclDaoDuc').checked,
+      fix_tkb: document.getElementById('fixTkb').checked,
+      save_to_documents: document.getElementById('saveDocs').checked,
+    };
+
+    try {
+      const resp = await fetch('/api/generate_local', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (!resp.ok) {
+        st.className = 'status-box err';
+        st.textContent = data.error || 'Có lỗi xảy ra.';
+        return;
+      }
+      st.className = 'status-box ok';
+      st.innerHTML = `✅ Đã tạo xong file: <b>${data.output_path}</b>` +
+        (data.docs_copy_path ? `<br>📁 Đã lưu bản sao tại: <b>${data.docs_copy_path}</b>` : '');
+      dl.href = data.download_url;
+      dl.classList.remove('hidden');
+      renderResult(data);
+      // Auto trigger download for true 1-click experience
+      window.location.href = data.download_url;
+    } catch (e) {
+      st.className = 'status-box err';
+      st.textContent = 'Lỗi kết nối: ' + e;
+    }
+  }
+
+  async function runUploadGenerate() {
+    const st = document.getElementById('uploadStatus');
+    const dl = document.getElementById('uploadDownloadBtn');
+    dl.classList.add('hidden');
+
+    const fd = new FormData();
+    const fTpl = document.getElementById('upTemplate').files[0];
+    const fLbg = document.getElementById('upLbg').files[0];
+    const fSubs = document.getElementById('upSubjects').files;
+    if (!fLbg) {
+      st.className = 'status-box err';
+      st.textContent = 'Vui lòng chọn file Word Lịch báo giảng Tuần N.';
+      return;
+    }
+    if (!fSubs.length) {
+      st.className = 'status-box err';
+      st.textContent = 'Vui lòng chọn các file Word môn học Tuần N.';
+      return;
+    }
+    if (fTpl) fd.append('template_file', fTpl);
+    fd.append('lbg_file', fLbg);
+    for (let i = 0; i < fSubs.length; i++) {
+      fd.append('subject_files', fSubs[i]);
+    }
+    fd.append('normalize_headers', document.getElementById('upNormHeaders').checked);
+    fd.append('include_appendix', document.getElementById('upInclAppendix').checked);
+    fd.append('include_dao_duc', document.getElementById('upInclDaoDuc').checked);
+    fd.append('fix_tkb', document.getElementById('upFixTkb').checked);
+
+    st.className = 'status-box loading';
+    st.textContent = 'Đang tải file lên và ghép giáo án Word...';
+    try {
+      const resp = await fetch('/api/generate_upload', { method: 'POST', body: fd });
+      const data = await resp.json();
+      if (!resp.ok) {
+        st.className = 'status-box err';
+        st.textContent = data.error || 'Có lỗi xảy ra.';
+        return;
+      }
+      st.className = 'status-box ok';
+      st.innerHTML = `✅ Đã ghép xong: <b>${data.filename}</b>`;
+      dl.href = data.download_url;
+      dl.classList.remove('hidden');
+      renderResult(data);
+      window.location.href = data.download_url;
+    } catch (e) {
+      st.className = 'status-box err';
+      st.textContent = 'Lỗi kết nối: ' + e;
+    }
+  }
+
+  scanWeek();
+</script>
+</body>
+</html>
