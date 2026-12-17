@@ -8,6 +8,7 @@ Uses only Python stdlib (zero extra dependencies).
 from __future__ import annotations
 
 from dataclasses import dataclass
+import datetime
 import hashlib
 import json
 import os
@@ -22,14 +23,14 @@ import urllib.request
 import zipfile
 
 APP_DISPLAY_NAME = "Quản Lý Lớp Học"
-APP_VERSION = "2.0.2"
-APP_RELEASE_DATE = "16/12/2026"
+APP_VERSION = "2.0.3"
+APP_RELEASE_DATE = "17/12/2026"
 APP_AUTHOR = "Nguyễn Thanh"
 
 APP_CHANGELOG = (
+    "• Làm mới bảng thông báo cập nhật ngay khi mở ứng dụng, đồng bộ tiêu đề, phiên bản và ghi chú từ GitHub.\n"
     "• Tab 4 (Thông Tin): Bổ sung mã QR BIDV/VietQR nền trong suốt tiệp màu giao diện kèm nút Copy STK.\n"
     "• Cập nhật trực tiếp (Direct Update): Hỗ trợ tự cập nhật tại chỗ qua gói ZIP hoặc chạy ngầm, không cần cài lại.\n"
-    "• Tự động kiểm tra & bật cửa sổ thông báo ngay khi mở phần mềm nếu có phiên bản mới.\n"
     "• Đầy đủ Tab 1 Lịch Báo Giảng, Tab 2 Giáo Án Tuần, Tab 3 Thư Mời & bản quyền Ed25519."
 )
 
@@ -49,6 +50,8 @@ class UpdateManifest:
     sha256_installer: str = ""
     sha256_portable: str = ""
     sha256_zip: str = ""
+    title: str = ""
+    html_url: str = ""
 
 
 def get_update_config_path() -> str:
@@ -126,12 +129,27 @@ def _normalize_download_url(url: str) -> str:
     return u
 
 
+def _format_github_date(iso_str: str) -> str:
+    """Convert GitHub UTC ISO-8601 timestamp into local Vietnamese dd/mm/yyyy HH:MM."""
+    s = (iso_str or "").strip()
+    if not s:
+        return ""
+    try:
+        dt = datetime.datetime.fromisoformat(s.replace("Z", "+00:00"))
+        local_dt = dt.astimezone()
+        return local_dt.strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return s[:10]
+
+
 def _parse_manifest_payload(data: dict) -> UpdateManifest:
     # 1. GitHub Releases API response
     if "tag_name" in data and "assets" in data:
         ver = str(data.get("tag_name", "")).lstrip("vV ").strip()
-        pub = str(data.get("published_at", ""))[:10]
+        pub = _format_github_date(str(data.get("published_at", "")))
         notes = str(data.get("body", "") or "").strip()
+        title = str(data.get("name", "") or "").strip() or f"{APP_DISPLAY_NAME} v{ver}"
+        html_url = str(data.get("html_url", "") or "").strip()
         inst_url = ""
         port_url = ""
         zip_url = ""
@@ -155,11 +173,14 @@ def _parse_manifest_payload(data: dict) -> UpdateManifest:
             installer_url=inst_url,
             portable_url=port_url,
             zip_url=zip_url,
+            title=title,
+            html_url=html_url,
         )
 
     # 2. Standard custom version.json manifest
+    ver = str(data.get("version", "")).lstrip("vV ").strip()
     return UpdateManifest(
-        version=str(data.get("version", "")).lstrip("vV ").strip(),
+        version=ver,
         release_date=str(data.get("release_date", "")).strip(),
         notes=str(data.get("notes", "") or data.get("changelog", "")).strip(),
         installer_url=_normalize_download_url(str(data.get("installer_url", "") or data.get("url", ""))),
@@ -168,6 +189,8 @@ def _parse_manifest_payload(data: dict) -> UpdateManifest:
         sha256_installer=str(data.get("sha256_installer", "") or data.get("sha256", "")).strip().lower(),
         sha256_portable=str(data.get("sha256_portable", "")).strip().lower(),
         sha256_zip=str(data.get("sha256_zip", "")).strip().lower(),
+        title=str(data.get("title", "")).strip() or f"{APP_DISPLAY_NAME} v{ver}",
+        html_url=str(data.get("html_url", "")).strip(),
     )
 
 

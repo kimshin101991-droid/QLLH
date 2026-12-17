@@ -254,7 +254,7 @@ class AutoGiaoAnApp(tk.Tk):
         self.after(50, self._apply_win32_icons)
         self.scan_week()
         self.after(20, lambda: self.refresh_lichbg_week(auto_dates=True))
-        self.after(900, self._check_update_on_startup)
+        self.after(30, self._check_update_on_startup)
 
     def _tick_clock(self):
         """Update live Windows system time, weekday, and date every second."""
@@ -606,7 +606,7 @@ class AutoGiaoAnApp(tk.Tk):
             cursor="hand2",
         )
         self.lbl_upd.pack()
-        self.lbl_upd.bind("<Button-1>", lambda _e: self._open_update_dialog(initial_manifest=self._latest_update_manifest))
+        self.lbl_upd.bind("<Button-1>", lambda _e: self._on_click_update_pill())
 
         # Seamless Chrome-style compact tab strip sitting flush on the main cream sheet
         tab_strip = tk.Frame(top_wrap, bg="#efe6d2")
@@ -2288,12 +2288,251 @@ class AutoGiaoAnApp(tk.Tk):
         else:
             self.lbl_upd.config(text=f"🔄 Cập nhật (GitHub v{mf.version})", fg="#1d6fe8")
 
+    def _on_click_update_pill(self):
+        mf = self._latest_update_manifest
+        if mf is not None and is_newer_version(mf.version, APP_VERSION):
+            self._show_startup_update_notice(mf)
+        else:
+            self._open_update_dialog(initial_manifest=mf)
+
     def _on_startup_update_checked(self, mf):
         if not self.winfo_exists():
             return
         self._sync_update_pill(mf)
         if is_newer_version(mf.version, APP_VERSION) and not self._update_dialog_open:
-            self._open_update_dialog(initial_manifest=mf, startup_popup=True)
+            self._show_startup_update_notice(mf)
+
+    def _finish_apply_update(self, dlg, file_path: str, mode: str):
+        if mode in ("direct_zip_scheduled", "silent_installer_launched", "self_replace_scheduled"):
+            messagebox.showinfo(
+                "Sẵn sàng cập nhật trực tiếp!",
+                "Ứng dụng sẽ tự đóng trong giây lát để cập nhật trực tiếp phiên bản mới và tự mở lại (không cần cài đặt lại).",
+                parent=dlg,
+            )
+            dlg.destroy()
+            self.after(150, self.destroy)
+        elif mode == "installer_launched":
+            messagebox.showinfo(
+                "Đã mở trình cài đặt!",
+                "Ứng dụng sẽ đóng để trình cài đặt tiến hành cập nhật.",
+                parent=dlg,
+            )
+            dlg.destroy()
+            self.after(150, self.destroy)
+        else:
+            messagebox.showinfo("Đã mở bản mới", f"Đã chạy bản cập nhật:\n{file_path}", parent=dlg)
+
+    def _start_download_update(self, dlg, mf, prog, v_status, lbl_st, set_busy_cb):
+        """Shared download + SHA-256 verify + direct in-place apply worker for update dialogs."""
+        import tempfile
+
+        try:
+            dl_url, sha, fname = pick_download_target(mf)
+        except Exception as exc:
+            messagebox.showerror("Không có file tải", str(exc), parent=dlg)
+            return
+
+        set_busy_cb(True)
+        dest_exe = os.path.join(tempfile.gettempdir(), fname)
+        v_status.set(f"⏳ Đang tải {fname}...")
+        lbl_st.config(fg="#1d6fe8")
+
+        def prog_cb(done_b: int, total_b: int):
+            pct = int(done_b * 100 / total_b) if total_b > 0 else 50
+            mb_done = done_b / (1024 * 1024)
+            mb_tot = total_b / (1024 * 1024) if total_b > 0 else 0
+            txt_p = (
+                f"⏳ Đang tải bản cập nhật v{mf.version}: {pct}% ({mb_done:.1f}/{mb_tot:.1f} MB)"
+                if mb_tot
+                else f"⏳ Đang tải: {mb_done:.1f} MB"
+            )
+            dlg.after(0, lambda p=pct, t=txt_p: (prog.configure(value=p), v_status.set(t)) if dlg.winfo_exists() else None)
+
+        def on_downloaded(exe_file: str):
+            if not dlg.winfo_exists():
+                return
+            prog.configure(value=100)
+            v_status.set("✅ Tải xong! Đang tiến hành cập nhật trực tiếp...")
+            lbl_st.config(fg="#15803d")
+            try:
+                mode = apply_exe_update(exe_file)
+                self._finish_apply_update(dlg, exe_file, mode)
+            except Exception as exc:
+                on_dl_err(str(exc))
+
+        def on_dl_err(err_msg: str):
+            if not dlg.winfo_exists():
+                return
+            set_busy_cb(False)
+            v_status.set(f"❌ Lỗi tải cập nhật: {err_msg}")
+            lbl_st.config(fg="#b91c1c")
+
+        def dl_worker():
+            try:
+                download_update_file(dl_url, dest_exe, progress_cb=prog_cb, expected_sha256=sha)
+                dlg.after(0, lambda p=dest_exe: on_downloaded(p))
+            except Exception as exc:
+                dlg.after(0, lambda e=str(exc): on_dl_err(e))
+
+        threading.Thread(target=dl_worker, daemon=True).start()
+
+    def _show_startup_update_notice(self, mf):
+        """Show clean GitHub Release Update Notification popup immediately upon startup."""
+        if self._update_dialog_open:
+            return
+        self._update_dialog_open = True
+
+        dlg = tk.Toplevel(self)
+        dlg.title(f"Thông báo cập nhật mới v{mf.version} - {APP_DISPLAY_NAME}")
+        dlg.geometry("610x520")
+        dlg.resizable(False, False)
+        dlg.configure(bg="#efe6d2")
+        if getattr(self, "_app_icon_img", None):
+            try:
+                dlg.iconphoto(False, self._app_icon_img)
+            except Exception:
+                pass
+        dlg.transient(self)
+        dlg.grab_set()
+        dlg.lift()
+        dlg.focus_force()
+
+        card = tk.Frame(dlg, bg="#fffdf7", highlightbackground="#d8cbb0", highlightthickness=1, padx=20, pady=16)
+        card.pack(fill="both", expand=True, padx=14, pady=14)
+
+        # Top GitHub Release highlight banner
+        banner = tk.Frame(card, bg="#eff6ff", highlightbackground="#bfdbfe", highlightthickness=1, padx=14, pady=10)
+        banner.pack(fill="x", pady=(0, 12))
+
+        if getattr(self, "_header_logo_img", None):
+            tk.Label(banner, image=self._header_logo_img, bg="#eff6ff", bd=0).pack(side="left", padx=(0, 12))
+
+        banner_txt = tk.Frame(banner, bg="#eff6ff")
+        banner_txt.pack(side="left", fill="x", expand=True)
+        tk.Label(
+            banner_txt,
+            text=f"🔔 ĐÃ CÓ BẢN CẬP NHẬT MỚI TRÊN GITHUB (v{mf.version})",
+            bg="#eff6ff",
+            fg="#1d4ed8",
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+
+        rel_title = getattr(mf, "title", "") or f"{APP_DISPLAY_NAME} v{mf.version}"
+        meta_line = f"{rel_title}  •  Phát hành: {mf.release_date or 'Mới nhất'}"
+        meta_row = tk.Frame(banner_txt, bg="#eff6ff")
+        meta_row.pack(fill="x", pady=(2, 0))
+        tk.Label(
+            meta_row,
+            text=meta_line,
+            bg="#eff6ff",
+            fg="#475569",
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).pack(side="left")
+
+        rel_html_url = getattr(mf, "html_url", "")
+        if rel_html_url:
+            lbl_gh = tk.Label(
+                meta_row,
+                text="Xem GitHub ↗",
+                bg="#eff6ff",
+                fg="#1d6fe8",
+                font=("Segoe UI", 9, "underline"),
+                cursor="hand2",
+            )
+            lbl_gh.pack(side="right")
+            lbl_gh.bind("<Button-1>", lambda _e, u=rel_html_url: webbrowser.open(u))
+
+        # Side-by-side Version Comparison cards
+        cmp_row = tk.Frame(card, bg="#fffdf7")
+        cmp_row.pack(fill="x", pady=(0, 10))
+        cmp_row.columnconfigure(0, weight=1)
+        cmp_row.columnconfigure(1, minsize=36)
+        cmp_row.columnconfigure(2, weight=1)
+
+        cur_box = tk.Frame(cmp_row, bg="#f5eede", highlightbackground="#d8cbb0", highlightthickness=1, padx=12, pady=8)
+        cur_box.grid(row=0, column=0, sticky="ew")
+        tk.Label(cur_box, text="Phiên bản hiện tại", bg="#f5eede", fg="#6b5e4b", font=("Segoe UI", 9)).pack()
+        tk.Label(cur_box, text=f"v{APP_VERSION}", bg="#f5eede", fg="#3d3222", font=("Segoe UI", 13, "bold")).pack()
+
+        tk.Label(cmp_row, text="➔", bg="#fffdf7", fg="#1d6fe8", font=("Segoe UI", 14, "bold")).grid(row=0, column=1)
+
+        new_box = tk.Frame(cmp_row, bg="#ecfdf5", highlightbackground="#86efac", highlightthickness=1, padx=12, pady=8)
+        new_box.grid(row=0, column=2, sticky="ew")
+        tk.Label(new_box, text="Bản mới trên GitHub", bg="#ecfdf5", fg="#166534", font=("Segoe UI", 9)).pack()
+        tk.Label(new_box, text=f"v{mf.version}", bg="#ecfdf5", fg="#15803d", font=("Segoe UI", 13, "bold")).pack()
+
+        # Release notes verbatim from GitHub
+        tk.Label(
+            card,
+            text=f"Nội dung cập nhật từ GitHub (v{mf.version}):",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill="x")
+        txt_notes = tk.Text(card, height=6, font=("Segoe UI", 9), bg="#fffdf7", fg="#3d3222", wrap="word", relief="solid", bd=1, padx=8, pady=6)
+        txt_notes.pack(fill="both", expand=True, pady=(4, 8))
+        txt_notes.insert("1.0", mf.notes or f"Phiên bản mới v{mf.version} đã sẵn sàng trên GitHub.")
+        txt_notes.config(state="disabled")
+
+        tk.Label(
+            card,
+            text=f"🔑 Bản quyền ({self.license_info.expiry_label if self.license_info else 'máy này'}) sẽ được giữ nguyên hoàn toàn khi cập nhật.",
+            bg="#fffdf7",
+            fg="#6b5e4b",
+            font=("Segoe UI", 9),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+
+        v_st = tk.StringVar(value=f"Bấm '⬇ Cập nhật ngay' để tải và nâng cấp trực tiếp lên v{mf.version} (không cần cài lại).")
+        lbl_st = tk.Label(card, textvariable=v_st, bg="#fffdf7", fg="#1d6fe8", font=("Segoe UI", 9, "bold"), anchor="w", wraplength=540, justify="left")
+        lbl_st.pack(fill="x", pady=(0, 4))
+
+        prog = ttk.Progressbar(card, mode="determinate", maximum=100, value=0)
+        prog.pack(fill="x", pady=(0, 10))
+
+        btn_bar = tk.Frame(card, bg="#fffdf7")
+        btn_bar.pack(fill="x")
+
+        btn_update = ttk.Button(btn_bar, text="⬇ Cập nhật ngay", style="Primary.TButton")
+        btn_later = ttk.Button(btn_bar, text="Để sau", style="Slate.TButton", command=dlg.destroy)
+        btn_update.pack(side="left")
+        btn_later.pack(side="right")
+
+        def set_busy(busy: bool):
+            st = "disabled" if busy else "normal"
+            btn_update.config(state=st)
+            btn_later.config(state=st)
+
+        btn_update.config(command=lambda: self._start_download_update(dlg, mf, prog, v_st, lbl_st, set_busy))
+
+        open_adv = {"flag": False}
+
+        def go_advanced(_e=None):
+            open_adv["flag"] = True
+            dlg.destroy()
+
+        lbl_adv = tk.Label(
+            card,
+            text="⚙ Tùy chọn nâng cao / Cập nhật thủ công từ file (.zip, .exe)...",
+            bg="#fffdf7",
+            fg="#6b5e4b",
+            font=("Segoe UI", 8, "underline"),
+            cursor="hand2",
+            anchor="w",
+        )
+        lbl_adv.pack(fill="x", pady=(8, 0))
+        lbl_adv.bind("<Button-1>", go_advanced)
+
+        dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
+        try:
+            self.wait_window(dlg)
+        finally:
+            self._update_dialog_open = False
+        if open_adv["flag"] and self.winfo_exists():
+            self.after(20, lambda m=mf: self._open_update_dialog(initial_manifest=m))
 
     def _open_update_dialog(self, initial_manifest=None, startup_popup: bool = False):
         """Show Software Version Info & Online/Offline Update modal."""
@@ -2494,71 +2733,17 @@ class AutoGiaoAnApp(tk.Tk):
             mf = state_box.get("manifest")
             if not mf:
                 return
-            try:
-                dl_url, sha, fname = pick_download_target(mf)
-            except Exception as exc:
-                messagebox.showerror("Không có file tải", str(exc), parent=dlg)
-                return
-
-            btn_check.config(state="disabled")
-            btn_dl_install.config(state="disabled")
-            dest_exe = os.path.join(tempfile.gettempdir(), fname)
-            v_upd_status.set(f"⏳ Đang tải {fname}...")
-
-            def prog_cb(done_b: int, total_b: int):
-                pct = int(done_b * 100 / total_b) if total_b > 0 else 50
-                mb_done = done_b / (1024 * 1024)
-                mb_tot = total_b / (1024 * 1024) if total_b > 0 else 0
-                txt_p = f"⏳ Đang tải bản cập nhật v{mf.version}: {pct}% ({mb_done:.1f}/{mb_tot:.1f} MB)" if mb_tot else f"⏳ Đang tải: {mb_done:.1f} MB"
-                dlg.after(0, lambda p=pct, t=txt_p: (prog.configure(value=p), v_upd_status.set(t)) if dlg.winfo_exists() else None)
-
-            def dl_worker():
-                try:
-                    download_update_file(dl_url, dest_exe, progress_cb=prog_cb, expected_sha256=sha)
-                    dlg.after(0, lambda p=dest_exe: on_downloaded(p))
-                except Exception as exc:
-                    dlg.after(0, lambda e=str(exc): on_dl_err(e))
-
-            threading.Thread(target=dl_worker, daemon=True).start()
-
-        def _finish_apply_update(file_path: str, mode: str):
-            if mode in ("direct_zip_scheduled", "silent_installer_launched", "self_replace_scheduled"):
-                messagebox.showinfo(
-                    "Sẵn sàng cập nhật trực tiếp!",
-                    "Ứng dụng sẽ tự đóng trong giây lát để cập nhật trực tiếp phiên bản mới và tự mở lại (không cần cài đặt lại).",
-                    parent=dlg,
-                )
-                dlg.destroy()
-                self.after(150, self.destroy)
-            elif mode == "installer_launched":
-                messagebox.showinfo(
-                    "Đã mở trình cài đặt!",
-                    "Ứng dụng sẽ đóng để trình cài đặt tiến hành cập nhật.",
-                    parent=dlg,
-                )
-                dlg.destroy()
-                self.after(150, self.destroy)
-            else:
-                messagebox.showinfo("Đã mở bản mới", f"Đã chạy bản cập nhật:\n{file_path}", parent=dlg)
-
-        def on_downloaded(exe_file: str):
-            if not dlg.winfo_exists():
-                return
-            prog.configure(value=100)
-            v_upd_status.set("✅ Tải xong! Đang tiến hành cập nhật trực tiếp...")
-            try:
-                mode = apply_exe_update(exe_file)
-                _finish_apply_update(exe_file, mode)
-            except Exception as exc:
-                on_dl_err(str(exc))
-
-        def on_dl_err(err_msg: str):
-            if not dlg.winfo_exists():
-                return
-            btn_check.config(state="normal")
-            btn_dl_install.config(state="normal")
-            v_upd_status.set(f"❌ Lỗi tải cập nhật: {err_msg}")
-            lbl_st.config(fg="#b91c1c")
+            self._start_download_update(
+                dlg,
+                mf,
+                prog,
+                v_upd_status,
+                lbl_st,
+                lambda busy: (
+                    btn_check.config(state="disabled" if busy else "normal"),
+                    btn_dl_install.config(state="disabled" if busy else "normal"),
+                ),
+            )
 
         btn_check.config(command=do_check)
         btn_dl_install.config(command=do_download_and_apply)
@@ -2597,7 +2782,7 @@ class AutoGiaoAnApp(tk.Tk):
                 return
             try:
                 mode = apply_exe_update(fp)
-                _finish_apply_update(fp, mode)
+                self._finish_apply_update(dlg, fp, mode)
             except Exception as exc:
                 messagebox.showerror("Lỗi cập nhật", str(exc), parent=dlg)
 
