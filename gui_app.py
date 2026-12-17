@@ -2302,21 +2302,12 @@ class AutoGiaoAnApp(tk.Tk):
         if is_newer_version(mf.version, APP_VERSION) and not self._update_dialog_open:
             self._show_startup_update_notice(mf)
 
-    def _finish_apply_update(self, dlg, file_path: str, mode: str):
+    def _finish_apply_update(self, dlg, file_path: str, mode: str, v_status=None):
         if mode in ("direct_zip_scheduled", "silent_installer_launched", "self_replace_scheduled"):
-            messagebox.showinfo(
-                "Sẵn sàng cập nhật trực tiếp!",
-                "Ứng dụng sẽ tự đóng trong giây lát để cập nhật trực tiếp phiên bản mới và tự mở lại (không cần cài đặt lại).",
-                parent=dlg,
-            )
-            dlg.destroy()
-            self.after(150, self.destroy)
+            if v_status is not None:
+                v_status.set("✅ Tải xong! Đang cập nhật trực tiếp và tự mở lại ứng dụng...")
+            dlg.after(450, lambda: (dlg.destroy() if dlg.winfo_exists() else None, self.destroy() if self.winfo_exists() else None))
         elif mode == "installer_launched":
-            messagebox.showinfo(
-                "Đã mở trình cài đặt!",
-                "Ứng dụng sẽ đóng để trình cài đặt tiến hành cập nhật.",
-                parent=dlg,
-            )
             dlg.destroy()
             self.after(150, self.destroy)
         else:
@@ -2356,7 +2347,7 @@ class AutoGiaoAnApp(tk.Tk):
             lbl_st.config(fg="#15803d")
             try:
                 mode = apply_exe_update(exe_file)
-                self._finish_apply_update(dlg, exe_file, mode)
+                self._finish_apply_update(dlg, exe_file, mode, v_status=v_status)
             except Exception as exc:
                 on_dl_err(str(exc))
 
@@ -2384,7 +2375,7 @@ class AutoGiaoAnApp(tk.Tk):
 
         dlg = tk.Toplevel(self)
         dlg.title(f"Thông báo cập nhật mới v{mf.version} - {APP_DISPLAY_NAME}")
-        dlg.geometry("610x520")
+        dlg.geometry("610x490")
         dlg.resizable(False, False)
         dlg.configure(bg="#efe6d2")
         if getattr(self, "_app_icon_img", None):
@@ -2508,36 +2499,14 @@ class AutoGiaoAnApp(tk.Tk):
 
         btn_update.config(command=lambda: self._start_download_update(dlg, mf, prog, v_st, lbl_st, set_busy))
 
-        open_adv = {"flag": False}
-
-        def go_advanced(_e=None):
-            open_adv["flag"] = True
-            dlg.destroy()
-
-        lbl_adv = tk.Label(
-            card,
-            text="⚙ Tùy chọn nâng cao / Cập nhật thủ công từ file (.zip, .exe)...",
-            bg="#fffdf7",
-            fg="#6b5e4b",
-            font=("Segoe UI", 8, "underline"),
-            cursor="hand2",
-            anchor="w",
-        )
-        lbl_adv.pack(fill="x", pady=(8, 0))
-        lbl_adv.bind("<Button-1>", go_advanced)
-
         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
         try:
             self.wait_window(dlg)
         finally:
             self._update_dialog_open = False
-        if open_adv["flag"] and self.winfo_exists():
-            self.after(20, lambda m=mf: self._open_update_dialog(initial_manifest=m))
 
     def _open_update_dialog(self, initial_manifest=None, startup_popup: bool = False):
-        """Show Software Version Info & Online/Offline Update modal."""
-        import tempfile
-
+        """Show Software Version Info & Direct Online Update modal."""
         if self._update_dialog_open:
             return
         self._update_dialog_open = True
@@ -2549,7 +2518,7 @@ class AutoGiaoAnApp(tk.Tk):
             dlg.title(f"🎉 Có bản cập nhật mới v{initial_manifest.version} - {APP_DISPLAY_NAME}")
         else:
             dlg.title(f"Cập nhật phần mềm - {APP_DISPLAY_NAME}")
-        dlg.geometry("760x620")
+        dlg.geometry("740x540")
         dlg.resizable(False, False)
         dlg.configure(bg="#efe6d2")
         if getattr(self, "_app_icon_img", None):
@@ -2625,7 +2594,7 @@ class AutoGiaoAnApp(tk.Tk):
         online_box.pack(fill="x", pady=(0, 10))
         tk.Label(
             online_box,
-            text="1. Cập nhật Online (Link version.json hoặc GitHub Releases API):",
+            text="Cập nhật trực tiếp Online từ GitHub (Link version.json hoặc GitHub Releases API):",
             bg="#fffdf7",
             fg="#2c2419",
             font=("Segoe UI", 9, "bold"),
@@ -2638,13 +2607,13 @@ class AutoGiaoAnApp(tk.Tk):
         ttk.Entry(url_row, textvariable=v_url).pack(side="left", fill="x", expand=True)
 
         if has_new_init:
-            init_status = f"🎉 Đã có phiên bản mới v{initial_manifest.version} ({initial_manifest.release_date})! Bấm '⬇ Tải & Cập nhật ngay' để nâng cấp."
+            init_status = f"🎉 Đã có phiên bản mới v{initial_manifest.version} ({initial_manifest.release_date})! Bấm '⬇ Cập nhật trực tiếp' để nâng cấp."
         elif initial_manifest is not None and compare_versions(initial_manifest.version, APP_VERSION) == 0:
             init_status = f"✅ Bạn đang dùng phiên bản mới nhất trên GitHub (v{initial_manifest.version})."
         elif initial_manifest is not None:
             init_status = f"ℹ️ Bản hiện tại (v{APP_VERSION}) đang mới hơn bản trên GitHub (v{initial_manifest.version})."
         else:
-            init_status = "Nhập link máy chủ cập nhật (nếu có) và bấm 'Kiểm tra bản mới', hoặc chọn file .zip / .exe bên dưới."
+            init_status = "Bấm 'Kiểm tra bản mới trên GitHub' để đối chiếu và cập nhật trực tiếp."
         v_upd_status = tk.StringVar(value=init_status)
         lbl_st = tk.Label(
             online_box,
@@ -2666,10 +2635,10 @@ class AutoGiaoAnApp(tk.Tk):
         btn_row = tk.Frame(online_box, bg="#fffdf7")
         btn_row.pack(fill="x")
 
-        btn_check = ttk.Button(btn_row, text="🌐 Kiểm tra bản mới Online")
+        btn_check = ttk.Button(btn_row, text="🌐 Kiểm tra bản mới trên GitHub")
         btn_dl_install = ttk.Button(
             btn_row,
-            text="⬇ Tải & Cập nhật ngay",
+            text="⬇ Cập nhật trực tiếp",
             style="Primary.TButton",
             state="normal" if has_new_init else "disabled",
         )
@@ -2681,7 +2650,7 @@ class AutoGiaoAnApp(tk.Tk):
             if not url:
                 messagebox.showinfo(
                     "Chưa cấu hình Link Online",
-                    "Chưa có đường dẫn JSON / GitHub API.\nBạn có thể dán link nguồn cập nhật vào ô trên hoặc dùng nút 'Chọn file cập nhật (.exe)' bên dưới.",
+                    "Vui lòng nhập đường dẫn JSON hoặc GitHub Releases API.",
                     parent=dlg,
                 )
                 return
@@ -2708,7 +2677,7 @@ class AutoGiaoAnApp(tk.Tk):
             v_info_lines.set(_format_info_lines(mf))
             if is_newer_version(mf.version, APP_VERSION):
                 lbl_notes_hdr.config(text=f"Điểm mới trong phiên bản v{mf.version}:")
-                v_upd_status.set(f"🎉 Đã có phiên bản mới v{mf.version} ({mf.release_date})! Bấm '⬇ Tải & Cập nhật ngay' để nâng cấp.")
+                v_upd_status.set(f"🎉 Đã có phiên bản mới v{mf.version} ({mf.release_date})! Bấm '⬇ Cập nhật trực tiếp' để nâng cấp.")
                 lbl_st.config(fg="#1d6fe8")
                 txt_notes.config(state="normal")
                 txt_notes.delete("1.0", "end")
@@ -2748,47 +2717,10 @@ class AutoGiaoAnApp(tk.Tk):
         btn_check.config(command=do_check)
         btn_dl_install.config(command=do_download_and_apply)
 
-        # Offline local .zip / .exe update section
-        off_box = tk.Frame(card, bg="#fffdf7", highlightbackground="#d8cbb0", highlightthickness=1, padx=12, pady=10)
-        off_box.pack(fill="x", pady=(0, 10))
-        tk.Label(
-            off_box,
-            text="2. Cập nhật Offline từ gói (.zip / .exe) đã tải (Zalo / Google Drive / USB):",
-            bg="#fffdf7",
-            fg="#2c2419",
-            font=("Segoe UI", 9, "bold"),
-            anchor="w",
-        ).pack(fill="x")
-        off_row = tk.Frame(off_box, bg="#fffdf7")
-        off_row.pack(fill="x", pady=(6, 0))
-
-        def do_offline_update():
-            fp = filedialog.askopenfilename(
-                parent=dlg,
-                title="Chọn gói cập nhật QuanLyLopHoc_Update.zip hoặc file .exe phiên bản mới",
-                filetypes=[
-                    ("Gói cập nhật (.zip / .exe)", "*.zip *.exe"),
-                    ("Gói cập nhật trực tiếp (.zip)", "*.zip"),
-                    ("Tệp thực thi (.exe)", "*.exe"),
-                ],
-            )
-            if not fp:
-                return
-            if not messagebox.askyesno(
-                "Xác nhận cập nhật trực tiếp",
-                f"Cập nhật phần mềm trực tiếp từ:\n{fp}\n\nBản quyền đã kích hoạt sẽ được giữ nguyên. Tiếp tục?",
-                parent=dlg,
-            ):
-                return
-            try:
-                mode = apply_exe_update(fp)
-                self._finish_apply_update(dlg, fp, mode)
-            except Exception as exc:
-                messagebox.showerror("Lỗi cập nhật", str(exc), parent=dlg)
-
-        ttk.Button(off_row, text="📂 Chọn gói cập nhật (.zip / .exe)...", style="Success.TButton", command=do_offline_update).pack(side="left")
+        bottom_bar = tk.Frame(card, bg="#fffdf7")
+        bottom_bar.pack(fill="x", pady=(2, 0))
         close_txt = "Để sau" if startup_popup and has_new_init else "Đóng"
-        ttk.Button(off_row, text=close_txt, style="Slate.TButton", command=dlg.destroy).pack(side="right")
+        ttk.Button(bottom_bar, text=close_txt, style="Slate.TButton", command=dlg.destroy).pack(side="right")
 
         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
         try:

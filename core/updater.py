@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 
 APP_DISPLAY_NAME = "Quản Lý Lớp Học"
-APP_VERSION = "2.0.3"
+APP_VERSION = "2.0.4"
 APP_RELEASE_DATE = "17/12/2026"
 APP_AUTHOR = "Nguyễn Thanh"
 
@@ -229,23 +229,17 @@ def check_for_updates(manifest_url: str, timeout: int = 12) -> UpdateManifest:
 
 
 def pick_download_target(manifest: UpdateManifest) -> Tuple[str, str, str]:
-    """Return (url, sha256, filename) preferring direct in-place update packages for the running mode."""
+    """Return (url, sha256, filename) strictly for direct in-place updates (never Setup installer EXE)."""
     is_installed = getattr(sys, "frozen", False) and "quanlylophoc" in os.path.basename(sys.executable).lower()
     if is_installed:
         if manifest.zip_url:
             return manifest.zip_url, manifest.sha256_zip, "QuanLyLopHoc_Update.zip"
-        if manifest.installer_url:
-            return manifest.installer_url, manifest.sha256_installer, "CaiDat_QuanLyLopHoc_Update.exe"
-        if manifest.portable_url:
-            return manifest.portable_url, manifest.sha256_portable, "AutoGhepGiaoAnTuan_Update.exe"
-    else:
-        if manifest.portable_url:
-            return manifest.portable_url, manifest.sha256_portable, "AutoGhepGiaoAnTuan_Update.exe"
-        if manifest.zip_url:
-            return manifest.zip_url, manifest.sha256_zip, "QuanLyLopHoc_Update.zip"
-        if manifest.installer_url:
-            return manifest.installer_url, manifest.sha256_installer, "CaiDat_QuanLyLopHoc_Update.exe"
-    raise ValueError("Bản phát hành mới chưa đính kèm file cập nhật (.zip hoặc .exe) để tải về.")
+        raise ValueError("Bản phát hành mới chưa có gói cập nhật trực tiếp (QuanLyLopHoc_Update.zip).")
+    if manifest.portable_url:
+        return manifest.portable_url, manifest.sha256_portable, "AutoGhepGiaoAnTuan_Update.exe"
+    if manifest.zip_url:
+        return manifest.zip_url, manifest.sha256_zip, "QuanLyLopHoc_Update.zip"
+    raise ValueError("Bản phát hành mới chưa đính kèm tệp cập nhật trực tiếp.")
 
 
 def download_update_file(
