@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 
 APP_DISPLAY_NAME = "Quản Lý Lớp Học"
-APP_VERSION = "2.0.4"
+APP_VERSION = "2.0.5"
 APP_RELEASE_DATE = "17/12/2026"
 APP_AUTHOR = "Nguyễn Thanh"
 

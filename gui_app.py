@@ -56,7 +56,6 @@ from core.updater import (
     is_newer_version,
     load_update_url,
     pick_download_target,
-    save_update_url,
 )
 
 FONT_KEEP_TEMPLATE = "Giữ nguyên theo mẫu"
@@ -2286,7 +2285,7 @@ class AutoGiaoAnApp(tk.Tk):
         elif cmp == 0:
             self.lbl_upd.config(text=f"✅ Cập nhật (v{mf.version})", fg="#15803d")
         else:
-            self.lbl_upd.config(text=f"🔄 Cập nhật (GitHub v{mf.version})", fg="#1d6fe8")
+            self.lbl_upd.config(text=f"🔄 Cập nhật (v{APP_VERSION})", fg="#1d6fe8")
 
     def _on_click_update_pill(self):
         mf = self._latest_update_manifest
@@ -2391,7 +2390,7 @@ class AutoGiaoAnApp(tk.Tk):
         card = tk.Frame(dlg, bg="#fffdf7", highlightbackground="#d8cbb0", highlightthickness=1, padx=20, pady=16)
         card.pack(fill="both", expand=True, padx=14, pady=14)
 
-        # Top GitHub Release highlight banner
+        # Top Release highlight banner (GitHub URL hidden; checked silently in background)
         banner = tk.Frame(card, bg="#eff6ff", highlightbackground="#bfdbfe", highlightthickness=1, padx=14, pady=10)
         banner.pack(fill="x", pady=(0, 12))
 
@@ -2402,7 +2401,7 @@ class AutoGiaoAnApp(tk.Tk):
         banner_txt.pack(side="left", fill="x", expand=True)
         tk.Label(
             banner_txt,
-            text=f"🔔 ĐÃ CÓ BẢN CẬP NHẬT MỚI TRÊN GITHUB (v{mf.version})",
+            text=f"🔔 ĐÃ CÓ BẢN CẬP NHẬT MỚI (v{mf.version})",
             bg="#eff6ff",
             fg="#1d4ed8",
             font=("Segoe UI", 11, "bold"),
@@ -2411,29 +2410,14 @@ class AutoGiaoAnApp(tk.Tk):
 
         rel_title = getattr(mf, "title", "") or f"{APP_DISPLAY_NAME} v{mf.version}"
         meta_line = f"{rel_title}  •  Phát hành: {mf.release_date or 'Mới nhất'}"
-        meta_row = tk.Frame(banner_txt, bg="#eff6ff")
-        meta_row.pack(fill="x", pady=(2, 0))
         tk.Label(
-            meta_row,
+            banner_txt,
             text=meta_line,
             bg="#eff6ff",
             fg="#475569",
             font=("Segoe UI", 9),
             anchor="w",
-        ).pack(side="left")
-
-        rel_html_url = getattr(mf, "html_url", "")
-        if rel_html_url:
-            lbl_gh = tk.Label(
-                meta_row,
-                text="Xem GitHub ↗",
-                bg="#eff6ff",
-                fg="#1d6fe8",
-                font=("Segoe UI", 9, "underline"),
-                cursor="hand2",
-            )
-            lbl_gh.pack(side="right")
-            lbl_gh.bind("<Button-1>", lambda _e, u=rel_html_url: webbrowser.open(u))
+        ).pack(fill="x", pady=(2, 0))
 
         # Side-by-side Version Comparison cards
         cmp_row = tk.Frame(card, bg="#fffdf7")
@@ -2451,13 +2435,13 @@ class AutoGiaoAnApp(tk.Tk):
 
         new_box = tk.Frame(cmp_row, bg="#ecfdf5", highlightbackground="#86efac", highlightthickness=1, padx=12, pady=8)
         new_box.grid(row=0, column=2, sticky="ew")
-        tk.Label(new_box, text="Bản mới trên GitHub", bg="#ecfdf5", fg="#166534", font=("Segoe UI", 9)).pack()
+        tk.Label(new_box, text="Phiên bản mới nhất", bg="#ecfdf5", fg="#166534", font=("Segoe UI", 9)).pack()
         tk.Label(new_box, text=f"v{mf.version}", bg="#ecfdf5", fg="#15803d", font=("Segoe UI", 13, "bold")).pack()
 
-        # Release notes verbatim from GitHub
+        # Release notes verbatim from server
         tk.Label(
             card,
-            text=f"Nội dung cập nhật từ GitHub (v{mf.version}):",
+            text=f"Nội dung cập nhật (v{mf.version}):",
             bg="#fffdf7",
             fg="#2c2419",
             font=("Segoe UI", 9, "bold"),
@@ -2465,7 +2449,7 @@ class AutoGiaoAnApp(tk.Tk):
         ).pack(fill="x")
         txt_notes = tk.Text(card, height=6, font=("Segoe UI", 9), bg="#fffdf7", fg="#3d3222", wrap="word", relief="solid", bd=1, padx=8, pady=6)
         txt_notes.pack(fill="both", expand=True, pady=(4, 8))
-        txt_notes.insert("1.0", mf.notes or f"Phiên bản mới v{mf.version} đã sẵn sàng trên GitHub.")
+        txt_notes.insert("1.0", mf.notes or f"Phiên bản mới v{mf.version} đã sẵn sàng cập nhật.")
         txt_notes.config(state="disabled")
 
         tk.Label(
@@ -2518,7 +2502,7 @@ class AutoGiaoAnApp(tk.Tk):
             dlg.title(f"🎉 Có bản cập nhật mới v{initial_manifest.version} - {APP_DISPLAY_NAME}")
         else:
             dlg.title(f"Cập nhật phần mềm - {APP_DISPLAY_NAME}")
-        dlg.geometry("740x540")
+        dlg.geometry("700x505")
         dlg.resizable(False, False)
         dlg.configure(bg="#efe6d2")
         if getattr(self, "_app_icon_img", None):
@@ -2551,9 +2535,9 @@ class AutoGiaoAnApp(tk.Tk):
         info_box.pack(fill="x", pady=(10, 10))
         def _format_info_lines(mf=None) -> str:
             if mf is not None and is_newer_version(mf.version, APP_VERSION):
-                ver_tail = f"  →  Trên GitHub: v{mf.version} ({mf.release_date or 'Mới nhất'})"
+                ver_tail = f"  →  Phiên bản mới nhất: v{mf.version} ({mf.release_date or 'Mới nhất'})"
             elif mf is not None:
-                ver_tail = f"  •  Trên GitHub: v{mf.version}"
+                ver_tail = f"  •  Máy chủ: v{mf.version}"
             else:
                 ver_tail = f"  (Phát hành: {APP_RELEASE_DATE})"
             return (
@@ -2589,31 +2573,26 @@ class AutoGiaoAnApp(tk.Tk):
         txt_notes.insert("1.0", init_notes)
         txt_notes.config(state="disabled")
 
-        # Online update section
+        # Online update section (URL runs silently in background, hidden from UI)
         online_box = tk.Frame(card, bg="#fffdf7", highlightbackground="#d8cbb0", highlightthickness=1, padx=12, pady=10)
         online_box.pack(fill="x", pady=(0, 10))
         tk.Label(
             online_box,
-            text="Cập nhật trực tiếp Online từ GitHub (Link version.json hoặc GitHub Releases API):",
+            text="Kiểm tra & Cập nhật phần mềm trực tuyến:",
             bg="#fffdf7",
             fg="#2c2419",
             font=("Segoe UI", 9, "bold"),
             anchor="w",
         ).pack(fill="x")
 
-        url_row = tk.Frame(online_box, bg="#fffdf7")
-        url_row.pack(fill="x", pady=(4, 6))
-        v_url = tk.StringVar(value=load_update_url())
-        ttk.Entry(url_row, textvariable=v_url).pack(side="left", fill="x", expand=True)
-
         if has_new_init:
             init_status = f"🎉 Đã có phiên bản mới v{initial_manifest.version} ({initial_manifest.release_date})! Bấm '⬇ Cập nhật trực tiếp' để nâng cấp."
         elif initial_manifest is not None and compare_versions(initial_manifest.version, APP_VERSION) == 0:
-            init_status = f"✅ Bạn đang dùng phiên bản mới nhất trên GitHub (v{initial_manifest.version})."
+            init_status = f"✅ Bạn đang dùng phiên bản mới nhất (v{initial_manifest.version})."
         elif initial_manifest is not None:
-            init_status = f"ℹ️ Bản hiện tại (v{APP_VERSION}) đang mới hơn bản trên GitHub (v{initial_manifest.version})."
+            init_status = f"ℹ️ Bạn đang dùng phiên bản mới hơn máy chủ (v{APP_VERSION})."
         else:
-            init_status = "Bấm 'Kiểm tra bản mới trên GitHub' để đối chiếu và cập nhật trực tiếp."
+            init_status = "Bấm 'Kiểm tra bản mới' để kiểm tra và cập nhật trực tiếp."
         v_upd_status = tk.StringVar(value=init_status)
         lbl_st = tk.Label(
             online_box,
@@ -2622,10 +2601,10 @@ class AutoGiaoAnApp(tk.Tk):
             fg="#1d6fe8" if has_new_init else "#166534",
             font=("Segoe UI", 9, "bold"),
             justify="left",
-            wraplength=670,
+            wraplength=630,
             anchor="w",
         )
-        lbl_st.pack(fill="x", pady=(2, 6))
+        lbl_st.pack(fill="x", pady=(4, 6))
 
         prog = ttk.Progressbar(online_box, mode="determinate", maximum=100, value=0)
         prog.pack(fill="x", pady=(0, 8))
@@ -2635,7 +2614,7 @@ class AutoGiaoAnApp(tk.Tk):
         btn_row = tk.Frame(online_box, bg="#fffdf7")
         btn_row.pack(fill="x")
 
-        btn_check = ttk.Button(btn_row, text="🌐 Kiểm tra bản mới trên GitHub")
+        btn_check = ttk.Button(btn_row, text="🌐 Kiểm tra bản mới")
         btn_dl_install = ttk.Button(
             btn_row,
             text="⬇ Cập nhật trực tiếp",
@@ -2646,15 +2625,14 @@ class AutoGiaoAnApp(tk.Tk):
         btn_dl_install.pack(side="left", padx=(10, 0))
 
         def do_check():
-            url = v_url.get().strip()
+            url = load_update_url()
             if not url:
                 messagebox.showinfo(
-                    "Chưa cấu hình Link Online",
-                    "Vui lòng nhập đường dẫn JSON hoặc GitHub Releases API.",
+                    "Chưa cấu hình máy chủ",
+                    "Chưa có địa chỉ máy chủ cập nhật.",
                     parent=dlg,
                 )
                 return
-            save_update_url(url)
             btn_check.config(state="disabled")
             btn_dl_install.config(state="disabled")
             v_upd_status.set("⏳ Đang kết nối máy chủ kiểm tra phiên bản mới...")
@@ -2685,10 +2663,10 @@ class AutoGiaoAnApp(tk.Tk):
                 txt_notes.config(state="disabled")
                 btn_dl_install.config(state="normal")
             elif compare_versions(mf.version, APP_VERSION) == 0:
-                v_upd_status.set(f"✅ Bạn đang dùng phiên bản mới nhất trên GitHub (v{mf.version}).")
+                v_upd_status.set(f"✅ Bạn đang dùng phiên bản mới nhất (v{mf.version}).")
                 lbl_st.config(fg="#15803d")
             else:
-                v_upd_status.set(f"ℹ️ Bản hiện tại (v{APP_VERSION}) đang mới hơn bản trên GitHub (v{mf.version}).")
+                v_upd_status.set(f"ℹ️ Bạn đang dùng phiên bản mới hơn máy chủ (v{APP_VERSION}).")
                 lbl_st.config(fg="#1d6fe8")
 
         def on_check_err(err_msg: str):
