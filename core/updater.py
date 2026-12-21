@@ -23,15 +23,14 @@ import urllib.request
 import zipfile
 
 APP_DISPLAY_NAME = "Quản Lý Lớp Học"
-APP_VERSION = "2.0.5"
-APP_RELEASE_DATE = "17/12/2026"
+APP_VERSION = "2.0.6"
+APP_RELEASE_DATE = "21/12/2026"
 APP_AUTHOR = "Nguyễn Thanh"
 
 APP_CHANGELOG = (
-    "• Làm mới bảng thông báo cập nhật ngay khi mở ứng dụng, đồng bộ tiêu đề, phiên bản và ghi chú từ GitHub.\n"
-    "• Tab 4 (Thông Tin): Bổ sung mã QR BIDV/VietQR nền trong suốt tiệp màu giao diện kèm nút Copy STK.\n"
-    "• Cập nhật trực tiếp (Direct Update): Hỗ trợ tự cập nhật tại chỗ qua gói ZIP hoặc chạy ngầm, không cần cài lại.\n"
-    "• Đầy đủ Tab 1 Lịch Báo Giảng, Tab 2 Giáo Án Tuần, Tab 3 Thư Mời & bản quyền Ed25519."
+    "• Tab Làm Đề Thi: Hỗ trợ tạo đề thi xáo trộn hoặc giữ nguyên mẫu có sẵn, chọn số bộ đề, thư viện Trắc nghiệm & Tự luận nhiều file Word và xuất chung 1 file Word nhiều mã đề.\n"
+    "• Giao diện & Hiển thị: Cửa sổ mặc định 1280x800, tự động co giãn tỉ lệ chữ và UI theo kích thước cửa sổ; Tab Thông Tin bố cục 2 cột bo tròn kèm quy định bản quyền.\n"
+    "• Cập nhật trực tiếp (Direct Update): Hỗ trợ tự cập nhật tại chỗ qua gói ZIP hoặc chạy ngầm, giữ nguyên bản quyền."
 )
 
 # Author can set a permanent hosted JSON manifest or GitHub Releases API URL here before building

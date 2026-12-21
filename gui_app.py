@@ -27,6 +27,7 @@ if BUNDLE_DIR not in sys.path:
     sys.path.insert(0, BUNDLE_DIR)
 
 from core.docx_merger import build_weekly_docx
+from core.exam_generator import generate_exams, inspect_exam_template
 from core.invitation_merger import build_invitations_docx, parse_student_list_excel
 from core.lbg_generator import (
     LbgSlotRow,
@@ -142,9 +143,23 @@ class AutoGiaoAnApp(tk.Tk):
 
         super().__init__()
         self.title("Quản Lý Lớp Học")
-        self.geometry("1080x880")
-        self.minsize(940, 740)
+        sw = max(800, self.winfo_screenwidth())
+        sh = max(600, self.winfo_screenheight())
+        init_w = min(1280, max(780, sw - 40))
+        init_h = min(800, max(560, sh - 60))
+        pos_x = max(0, (sw - init_w) // 2)
+        pos_y = max(0, (sh - init_h) // 2 - 15)
+        self.geometry(f"{init_w}x{init_h}+{pos_x}+{pos_y}")
+        self.minsize(780, 560)
         self.configure(bg="#efe6d2")
+        self._base_w = 1280
+        self._base_h = 800
+        self._ui_scale = 1.0
+        self._resize_after_id = None
+        self._font_cache = {}
+        self._bank_qr_lbl = None
+        self._bank_qr_img_full = None
+        self._bank_qr_img_compact = None
         self._hicon_small = None
         self._hicon_big = None
         self._apply_window_icon()
@@ -221,6 +236,30 @@ class AutoGiaoAnApp(tk.Tk):
         )
         self._lich_req_id = 0
         self._last_subj_wrap = 580
+
+        # Tab 3 (Làm Đề Thi) variables
+        self.last_dt_output_dir: str = ""
+        self.last_dt_first_file: str = ""
+        self._dt_generated_files: List[dict] = []
+        self.var_dt_mode = tk.StringVar(value="shuffle")
+        self.var_dt_num_sets = tk.IntVar(value=4)
+        self.var_dt_template = tk.StringVar(value="")
+        self.dt_mc_bank_files: List[str] = []
+        self.dt_essay_bank_files: List[str] = []
+        self.var_dt_mc_bank = tk.StringVar(value="")
+        self.var_dt_essay_bank = tk.StringVar(value="")
+        self.var_dt_mc_count = tk.IntVar(value=0)
+        self.var_dt_essay_count = tk.IntVar(value=0)
+        self.var_dt_output_file = tk.StringVar(value=os.path.join(self.docs_dir, "Bo_De_Thi_Hoan_Chinh.docx"))
+        self.var_dt_start_code = tk.IntVar(value=101)
+        self.var_dt_font = tk.StringVar(value=FONT_KEEP_TEMPLATE)
+        self.var_dt_shuffle_q = tk.BooleanVar(value=True)
+        self.var_dt_shuffle_opt = tk.BooleanVar(value=True)
+        self.var_dt_update_code = tk.BooleanVar(value=True)
+        self.var_dt_summary = tk.StringVar(value="Chưa chọn mẫu đề thi")
+        self.var_dt_status = tk.StringVar(
+            value="Sẵn sàng. Chọn mẫu đề thi (.docx), chọn chế độ xáo trộn hoặc giữ nguyên mẫu và số bộ đề cần làm."
+        )
 
         self.var_sys_clock = tk.StringVar(value="")
         self.license_info = None
@@ -523,11 +562,116 @@ class AutoGiaoAnApp(tk.Tk):
             selectforeground=[("readonly", "#2c2419")],
         )
 
+    def _on_root_configure(self, event):
+        if event.widget is not self:
+            return
+        if self._resize_after_id is not None:
+            try:
+                self.after_cancel(self._resize_after_id)
+            except Exception:
+                pass
+        self._resize_after_id = self.after(45, self._apply_ui_scale)
+
+    def _apply_ui_scale(self):
+        self._resize_after_id = None
+        if not self.winfo_exists():
+            return
+        w = self.winfo_width()
+        h = self.winfo_height()
+        if w <= 100 or h <= 100:
+            return
+        scale = max(0.74, min(1.36, min(w / self._base_w, h / self._base_h)))
+        if abs(scale - self._ui_scale) < 0.025:
+            return
+        self._ui_scale = scale
+
+        style = ttk.Style(self)
+        s_9 = max(7, int(round(9 * scale)))
+        s_10 = max(8, int(round(10 * scale)))
+        s_95 = max(8, int(round(9.5 * scale)))
+        style.configure("TLabel", font=("Segoe UI", s_10))
+        style.configure("TCheckbutton", font=("Segoe UI", s_10))
+        style.configure("TRadiobutton", font=("Segoe UI", s_95))
+        style.configure("Treeview", font=("Segoe UI", s_9), rowheight=max(18, int(round(26 * scale))))
+        style.configure("Treeview.Heading", font=("Segoe UI", s_9, "bold"))
+        style.configure("ChromeTab.TRadiobutton", font=("Segoe UI", s_9, "bold"))
+        style.configure("TButton", font=("Segoe UI", s_9, "bold"))
+        style.configure("Primary.TButton", font=("Segoe UI", s_10, "bold"))
+        style.configure("Success.TButton", font=("Segoe UI", s_9, "bold"))
+        style.configure("Slate.TButton", font=("Segoe UI", s_9, "bold"))
+
+        tv_height = 4 if scale < 0.82 else (5 if scale < 0.92 else (7 if scale < 1.12 else 9))
+
+        def _walk(node):
+            for child in node.winfo_children():
+                if isinstance(child, tk.Toplevel):
+                    continue
+                if isinstance(child, ttk.Treeview):
+                    try:
+                        child.configure(height=tv_height)
+                    except Exception:
+                        pass
+                elif isinstance(
+                    child,
+                    (
+                        tk.Label,
+                        tk.Button,
+                        tk.Entry,
+                        tk.Text,
+                        tk.Checkbutton,
+                        tk.Radiobutton,
+                        ttk.Entry,
+                        ttk.Combobox,
+                        ttk.Spinbox,
+                    ),
+                ):
+                    if child not in self._font_cache:
+                        try:
+                            f_spec = child.cget("font")
+                            if f_spec:
+                                f_obj = tkfont.Font(font=f_spec)
+                                fam = f_obj.actual("family")
+                                sz = abs(int(f_obj.actual("size")))
+                                wt = f_obj.actual("weight")
+                                sl = f_obj.actual("slant")
+                                ul = bool(f_obj.actual("underline"))
+                                styles = []
+                                if wt == "bold":
+                                    styles.append("bold")
+                                if sl == "italic":
+                                    styles.append("italic")
+                                if ul:
+                                    styles.append("underline")
+                                self._font_cache[child] = (fam, max(7, sz), tuple(styles))
+                            else:
+                                self._font_cache[child] = None
+                        except Exception:
+                            self._font_cache[child] = None
+                    cached = self._font_cache.get(child)
+                    if cached is not None:
+                        fam, base_sz, st_tuple = cached
+                        new_sz = max(7, int(round(base_sz * scale)))
+                        try:
+                            child.configure(font=(fam, new_sz, *st_tuple) if st_tuple else (fam, new_sz))
+                        except Exception:
+                            pass
+                _walk(child)
+
+        _walk(self)
+
+        # Scale Tab 5 VietQR image cleanly so it never overflows vertically on small windows
+        if self._bank_qr_lbl is not None and self._bank_qr_lbl.winfo_exists():
+            if scale < 0.88 and self._bank_qr_img_compact is not None:
+                self._bank_qr_lbl.configure(image=self._bank_qr_img_compact)
+            elif self._bank_qr_img_full is not None:
+                self._bank_qr_lbl.configure(image=self._bank_qr_img_full)
+
     def _select_tab(self, tab_key: str):
         self.var_active_tab.set(tab_key)
         pages = {
-            "lbg": self.page_lbg,
             "lichbg": self.page_lichbg,
+            "lbg": self.page_lbg,
+            "dethi": self.page_dethi,
             "thumoi": self.page_thumoi,
             "thongtin": self.page_thongtin,
         }
@@ -546,31 +690,7 @@ class AutoGiaoAnApp(tk.Tk):
         hdr_pill = ttk.Frame(top_wrap, style="HeaderPill.TFrame", padding=(14, 8))
         hdr_pill.pack(fill="x", pady=(0, 6))
 
-        hdr_logo_path = os.path.join(BUNDLE_DIR, "assets", "header_logo.png")
-        logo_path = hdr_logo_path if os.path.exists(hdr_logo_path) else os.path.join(BUNDLE_DIR, "assets", "app_icon.png")
-        if os.path.exists(logo_path):
-            img = tk.PhotoImage(file=logo_path)
-            self._header_logo_img = img if logo_path == hdr_logo_path else img.subsample(8, 8)
-            tk.Label(hdr_pill, image=self._header_logo_img, bg="#fffdf7").pack(side="left", padx=(0, 10))
-
-        tk.Label(
-            hdr_pill,
-            text="AUTO QUẢN LÝ LỚP HỌC",
-            bg="#fffdf7",
-            fg="#2c2419",
-            font=("Segoe UI", 12, "bold"),
-        ).pack(side="left")
-
-        tk.Frame(hdr_pill, bg="#e2d7c1", width=1, height=18).pack(side="left", padx=12)
-
-        tk.Label(
-            hdr_pill,
-            text="Làm Lịch báo giảng & Thư mời tự động",
-            bg="#fffdf7",
-            fg="#6b5e4b",
-            font=("Segoe UI", 9),
-        ).pack(side="left")
-
+        # Pack right-side status pills FIRST so they are never clipped when window is narrow
         clock_pill = ttk.Frame(hdr_pill, style="TintCard.TFrame", padding=(10, 4))
         clock_pill.pack(side="right", padx=(8, 0))
         tk.Label(
@@ -607,12 +727,51 @@ class AutoGiaoAnApp(tk.Tk):
         self.lbl_upd.pack()
         self.lbl_upd.bind("<Button-1>", lambda _e: self._on_click_update_pill())
 
+        hdr_logo_path = os.path.join(BUNDLE_DIR, "assets", "header_logo.png")
+        logo_path = hdr_logo_path if os.path.exists(hdr_logo_path) else os.path.join(BUNDLE_DIR, "assets", "app_icon.png")
+        if os.path.exists(logo_path):
+            img = tk.PhotoImage(file=logo_path)
+            self._header_logo_img = img if logo_path == hdr_logo_path else img.subsample(8, 8)
+            tk.Label(hdr_pill, image=self._header_logo_img, bg="#fffdf7").pack(side="left", padx=(0, 10))
+
+        tk.Label(
+            hdr_pill,
+            text="CÔNG VIỆC GIÁO VIÊN",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 12, "bold"),
+        ).pack(side="left")
+
+        hdr_sep = tk.Frame(hdr_pill, bg="#e2d7c1", width=1, height=18)
+        hdr_sep.pack(side="left", padx=12)
+
+        hdr_sub = tk.Label(
+            hdr_pill,
+            text="Làm Lịch báo giảng & Thư mời tự động",
+            bg="#fffdf7",
+            fg="#6b5e4b",
+            font=("Segoe UI", 9),
+        )
+        hdr_sub.pack(side="left")
+
+        def _on_hdr_resize(event):
+            show_sub = event.width >= 960
+            if show_sub and not hdr_sub.winfo_ismapped():
+                hdr_sep.pack(side="left", padx=12)
+                hdr_sub.pack(side="left")
+            elif not show_sub and hdr_sub.winfo_ismapped():
+                hdr_sub.pack_forget()
+                hdr_sep.pack_forget()
+
+        hdr_pill.bind("<Configure>", _on_hdr_resize)
+
         # Seamless Chrome-style compact tab strip sitting flush on the main cream sheet
         tab_strip = tk.Frame(top_wrap, bg="#efe6d2")
         tab_strip.pack(fill="x", padx=(14, 14), pady=0)
 
         self.var_active_tab = tk.StringVar(value="lichbg")
         self._tab_icon_lbg = self._load_ui_img("icon_lbg.png")
+        self._tab_icon_dethi = self._load_ui_img("icon_dethi.png")
         self._tab_icon_thumoi = self._load_ui_img("icon_thumoi.png")
         self._tab_icon_thongtin = self._load_ui_img("icon_thongtin.png")
 
@@ -644,6 +803,20 @@ class AutoGiaoAnApp(tk.Tk):
 
         tk.Frame(tab_strip, bg="#cbbda0", width=1, height=16).pack(side="left", padx=4, pady=10)
 
+        self.btn_tab_dethi = ttk.Radiobutton(
+            tab_strip,
+            text="  Làm Đề Thi",
+            image=self._tab_icon_dethi,
+            compound="left",
+            variable=self.var_active_tab,
+            value="dethi",
+            style="ChromeTab.TRadiobutton",
+            command=lambda: self._select_tab("dethi"),
+        )
+        self.btn_tab_dethi.pack(side="left", padx=2, ipady=1)
+
+        tk.Frame(tab_strip, bg="#cbbda0", width=1, height=16).pack(side="left", padx=4, pady=10)
+
         self.btn_tab_thumoi = ttk.Radiobutton(
             tab_strip,
             text="  Thư Mời",
@@ -654,7 +827,7 @@ class AutoGiaoAnApp(tk.Tk):
             style="ChromeTab.TRadiobutton",
             command=lambda: self._select_tab("thumoi"),
         )
-        self.btn_tab_thumoi.pack(side="left", padx=(2, 0), ipady=1)
+        self.btn_tab_thumoi.pack(side="left", padx=2, ipady=1)
 
         tk.Frame(tab_strip, bg="#cbbda0", width=1, height=16).pack(side="left", padx=4, pady=10)
 
@@ -677,15 +850,17 @@ class AutoGiaoAnApp(tk.Tk):
         # Persistent Author & Zalo QR footer card packed at bottom of sheet
         self._build_author_footer(sheet, pack_side="bottom", pady=(8, 0), wrap_in_card=True)
 
-        # Swappable Tab Pages Container inside the seamless cream sheet
+        # Swappable Tab Pages Container inside the seamless cream sheet (no outer scrollbars)
         pages_host = tk.Frame(sheet, bg="#fbf7ec")
         pages_host.pack(fill="both", expand=True)
 
         self.page_lichbg = tk.Frame(pages_host, bg="#fbf7ec")
         self.page_lbg = tk.Frame(pages_host, bg="#fbf7ec")
+        self.page_dethi = tk.Frame(pages_host, bg="#fbf7ec")
         self.page_thumoi = tk.Frame(pages_host, bg="#fbf7ec")
         self.page_thongtin = tk.Frame(pages_host, bg="#fbf7ec")
         self.page_lichbg.pack(fill="both", expand=True)
+        self.bind("<Configure>", self._on_root_configure)
 
         # --- TAB 1: Làm LBG ---
         # Rounded Config Card strictly contained inside sheet
@@ -820,13 +995,16 @@ class AutoGiaoAnApp(tk.Tk):
         self.tree.tag_configure("warn", background="#fff7ed")
         self.tree.tag_configure("miss", background="#fef2f2")
 
-        # --- TAB 2: Lịch Báo Giảng ---
+        # --- TAB 1: Lịch Báo Giảng ---
         self._build_lichbg_tab(self.page_lichbg)
 
-        # --- TAB 3: Làm Thư Mời ---
+        # --- TAB 3: Làm Đề Thi ---
+        self._build_dethi_tab(self.page_dethi)
+
+        # --- TAB 4: Làm Thư Mời ---
         self._build_thumoi_tab(self.page_thumoi)
 
-        # --- TAB 4: Thông Tin ---
+        # --- TAB 5: Thông Tin ---
         self._build_thongtin_tab(self.page_thongtin)
 
     def _build_lichbg_tab(self, parent):
@@ -1971,16 +2149,723 @@ class AutoGiaoAnApp(tk.Tk):
         if self.last_lich_output_path and os.path.exists(self.last_lich_output_path):
             subprocess.Popen(["explorer", "/select,", os.path.normpath(self.last_lich_output_path)])
 
+    def _build_dethi_tab(self, parent):
+        """Build Tab 3 ('Làm Đề Thi') UI for shuffling or cloning exam templates."""
+        dt_card = ttk.Frame(parent, style="SoftSection.TFrame", padding=(16, 12))
+        dt_card.pack(fill="x", pady=(0, 8))
+        dt_card.columnconfigure(0, minsize=200)
+        dt_card.columnconfigure(1, weight=1)
+        dt_card.columnconfigure(2, minsize=185)
+
+        # Row 0: Mode + Number of sets + Font
+        tk.Label(
+            dt_card,
+            text="Chế độ tạo đề:",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=0, column=0, sticky="w", pady=3)
+        mode_row = tk.Frame(dt_card, bg="#fffdf7")
+        mode_row.grid(row=0, column=1, columnspan=2, sticky="ew", pady=3)
+
+        ttk.Radiobutton(
+            mode_row,
+            text="🔀 Xáo trộn đề thi",
+            variable=self.var_dt_mode,
+            value="shuffle",
+            command=self._on_dt_mode_change,
+        ).pack(side="left", padx=(0, 14))
+
+        ttk.Radiobutton(
+            mode_row,
+            text="📄 Giữ nguyên mẫu có sẵn",
+            variable=self.var_dt_mode,
+            value="keep",
+            command=self._on_dt_mode_change,
+        ).pack(side="left", padx=(0, 18))
+
+        tk.Label(
+            mode_row,
+            text="Số bộ đề cần làm:",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left", padx=(4, 6))
+        ttk.Spinbox(
+            mode_row,
+            from_=1,
+            to=100,
+            width=5,
+            textvariable=self.var_dt_num_sets,
+            font=("Segoe UI", 10, "bold"),
+        ).pack(side="left")
+
+        ttk.Combobox(
+            mode_row,
+            textvariable=self.var_dt_font,
+            values=self.system_fonts,
+            state="readonly",
+            width=22,
+            font=("Segoe UI", 9),
+        ).pack(side="right")
+        tk.Label(mode_row, text="Font chữ:", bg="#fffdf7", fg="#2c2419", font=("Segoe UI", 9, "bold")).pack(
+            side="right", padx=(10, 6)
+        )
+
+        # Row 1: Sample exam template (.docx)
+        tk.Label(
+            dt_card,
+            text="1. Mẫu Đề thi có sẵn (.docx):",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=1, column=0, sticky="w", pady=(3, 0), padx=(0, 8))
+        ttk.Entry(dt_card, textvariable=self.var_dt_template).grid(row=1, column=1, sticky="ew", pady=(3, 0))
+        ttk.Button(dt_card, text="Chọn file...", command=self.browse_dt_template).grid(
+            row=1, column=2, sticky="ew", padx=(10, 0), pady=(3, 0)
+        )
+        tk.Label(
+            dt_card,
+            text="↳ Tự động nhận diện Câu 1, Câu 2, Bài 1... và đáp án A, B, C, D. Giữ nguyên công thức, hình ảnh & bảng biểu.",
+            bg="#fffdf7",
+            fg="#1d6fe8",
+            font=("Segoe UI", 8, "italic"),
+            anchor="w",
+        ).grid(row=2, column=1, columnspan=2, sticky="w", pady=(0, 3))
+
+        # Row 3: MC Question bank (.docx - optional, supports multiple files)
+        tk.Label(
+            dt_card,
+            text="2. -Thư viện Trắc nghiệm (.docx):",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=3, column=0, sticky="w", pady=3, padx=(0, 8))
+        ttk.Entry(dt_card, textvariable=self.var_dt_mc_bank, state="readonly").grid(
+            row=3, column=1, sticky="ew", pady=3
+        )
+        mc_btn_wrap = tk.Frame(dt_card, bg="#fffdf7")
+        mc_btn_wrap.grid(row=3, column=2, sticky="ew", padx=(10, 0), pady=3)
+        mc_btn_wrap.columnconfigure(0, weight=1)
+        ttk.Button(mc_btn_wrap, text="Chọn nhiều file...", command=self.browse_dt_mc_bank).grid(
+            row=0, column=0, sticky="ew"
+        )
+        ttk.Button(mc_btn_wrap, text="✕", width=3, command=self.clear_dt_mc_bank).grid(
+            row=0, column=1, padx=(4, 0)
+        )
+
+        # Row 4: Essay Question bank (.docx - optional, supports multiple files)
+        tk.Label(
+            dt_card,
+            text="    -Thư viện Tự luận (.docx):",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=4, column=0, sticky="w", pady=(3, 0), padx=(0, 8))
+        ttk.Entry(dt_card, textvariable=self.var_dt_essay_bank, state="readonly").grid(
+            row=4, column=1, sticky="ew", pady=(3, 0)
+        )
+        es_btn_wrap = tk.Frame(dt_card, bg="#fffdf7")
+        es_btn_wrap.grid(row=4, column=2, sticky="ew", padx=(10, 0), pady=(3, 0))
+        es_btn_wrap.columnconfigure(0, weight=1)
+        ttk.Button(es_btn_wrap, text="Chọn nhiều file...", command=self.browse_dt_essay_bank).grid(
+            row=0, column=0, sticky="ew"
+        )
+        ttk.Button(es_btn_wrap, text="✕", width=3, command=self.clear_dt_essay_bank).grid(
+            row=0, column=1, padx=(4, 0)
+        )
+        tk.Label(
+            dt_card,
+            text="↳ Tùy chọn: chọn 1 hoặc nhiều file Word riêng cho Trắc nghiệm & Tự luận (để trống cả 2 sẽ lấy câu hỏi trực tiếp từ Mẫu Đề thi).",
+            bg="#fffdf7",
+            fg="#6b5e4b",
+            font=("Segoe UI", 8, "italic"),
+            anchor="w",
+        ).grid(row=5, column=1, columnspan=2, sticky="w", pady=(0, 3))
+
+        # Row 6: Single Output .docx file
+        tk.Label(
+            dt_card,
+            text="3. Lưu file Đề thi hoàn chỉnh tại:",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=6, column=0, sticky="w", pady=3, padx=(0, 8))
+        ttk.Entry(dt_card, textvariable=self.var_dt_output_file).grid(row=6, column=1, sticky="ew", pady=3)
+        ttk.Button(dt_card, text="Lưu thành...", command=self.browse_dt_output_file).grid(
+            row=6, column=2, sticky="ew", padx=(10, 0), pady=3
+        )
+
+        # Row 7: Exam code & question count options
+        tk.Label(
+            dt_card,
+            text="4. Mã đề & Số câu mỗi đề:",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+        ).grid(row=7, column=0, sticky="w", pady=3, padx=(0, 8))
+        name_row = tk.Frame(dt_card, bg="#fffdf7")
+        name_row.grid(row=7, column=1, columnspan=2, sticky="ew", pady=3)
+
+        tk.Label(name_row, text="Mã đề bắt đầu:", bg="#fffdf7", fg="#2c2419", font=("Segoe UI", 9, "bold")).pack(
+            side="left", padx=(0, 4)
+        )
+        ttk.Spinbox(
+            name_row,
+            from_=1,
+            to=9999,
+            width=6,
+            textvariable=self.var_dt_start_code,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+        tk.Label(name_row, text="Số câu TN (0=theo mẫu):", bg="#fffdf7", fg="#2c2419", font=("Segoe UI", 9, "bold")).pack(
+            side="left", padx=(14, 4)
+        )
+        ttk.Spinbox(
+            name_row,
+            from_=0,
+            to=500,
+            width=4,
+            textvariable=self.var_dt_mc_count,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+        tk.Label(name_row, text="TL (0=theo mẫu):", bg="#fffdf7", fg="#2c2419", font=("Segoe UI", 9, "bold")).pack(
+            side="left", padx=(8, 4)
+        )
+        ttk.Spinbox(
+            name_row,
+            from_=0,
+            to=500,
+            width=4,
+            textvariable=self.var_dt_essay_count,
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="left")
+        ttk.Label(
+            name_row,
+            textvariable=self.var_dt_summary,
+            foreground="#15803d",
+            background="#fffdf7",
+            font=("Segoe UI", 9, "bold"),
+        ).pack(side="right")
+
+        # Row 8: Shuffle & code checkboxes
+        opts_dt = tk.Frame(dt_card, bg="#fffdf7")
+        opts_dt.grid(row=8, column=0, columnspan=3, sticky="ew", pady=(4, 2))
+        self.chk_dt_shuffle_q = ttk.Checkbutton(
+            opts_dt,
+            text="Xáo trộn thứ tự câu hỏi (theo từng phần)",
+            variable=self.var_dt_shuffle_q,
+        )
+        self.chk_dt_shuffle_q.pack(side="left", padx=(0, 14))
+        self.chk_dt_shuffle_opt = ttk.Checkbutton(
+            opts_dt,
+            text="Xáo trộn đáp án A, B, C, D",
+            variable=self.var_dt_shuffle_opt,
+        )
+        self.chk_dt_shuffle_opt.pack(side="left", padx=(0, 14))
+        ttk.Checkbutton(
+            opts_dt,
+            text="Tự động cập nhật 'Mã đề / Đề số' trong file",
+            variable=self.var_dt_update_code,
+        ).pack(side="left")
+
+        # Row 9: Action Buttons
+        act_dt = tk.Frame(dt_card, bg="#fffdf7")
+        act_dt.grid(row=9, column=0, columnspan=3, sticky="ew", pady=(6, 2))
+        self.btn_dt_run = ttk.Button(
+            act_dt,
+            text="⚡ TẠO FILE ĐỀ THI",
+            style="Primary.TButton",
+            command=self.start_generate_dethi,
+        )
+        self.btn_dt_run.pack(side="left")
+        ttk.Button(
+            act_dt,
+            text="🔍 Quét lại mẫu đề",
+            command=self.scan_dt_template,
+        ).pack(side="left", padx=(8, 0))
+        self.btn_dt_open_first = ttk.Button(
+            act_dt,
+            text="📄 Mở file Word vừa tạo",
+            style="Success.TButton",
+            command=self.open_dt_first_file,
+            state="disabled",
+        )
+        self.btn_dt_open_first.pack(side="left", padx=(10, 0))
+        self.btn_dt_open_dir = ttk.Button(
+            act_dt,
+            text="📁 Mở thư mục chứa file",
+            style="Slate.TButton",
+            command=self.open_dt_output_dir,
+            state="disabled",
+        )
+        self.btn_dt_open_dir.pack(side="left", padx=(8, 0))
+
+        # Status Pill
+        dt_status_frame = ttk.Frame(parent, style="StatusPill.TFrame", padding=(14, 6))
+        dt_status_frame.pack(fill="x", pady=(0, 8))
+        tk.Label(
+            dt_status_frame,
+            textvariable=self.var_dt_status,
+            bg="#eef7ee",
+            fg="#166534",
+            font=("Segoe UI", 9, "bold"),
+            anchor="w",
+        ).pack(fill="x", padx=2)
+
+        # Preview Table Card
+        dt_tbl_card = ttk.Frame(parent, style="SoftSection.TFrame", padding=(14, 10))
+        dt_tbl_card.pack(fill="both", expand=True)
+
+        hdr_row = tk.Frame(dt_tbl_card, bg="#fffdf7")
+        hdr_row.pack(fill="x", pady=(0, 6))
+        self.lbl_dt_table_title = tk.Label(
+            hdr_row,
+            text="Xem trước cấu trúc câu hỏi trong đề mẫu (hoặc danh sách bộ đề sau khi tạo):",
+            bg="#fffdf7",
+            fg="#2c2419",
+            font=("Segoe UI", 10, "bold"),
+            anchor="w",
+        )
+        self.lbl_dt_table_title.pack(side="left")
+
+        dt_wrap = tk.Frame(dt_tbl_card, bg="#fffdf7")
+        dt_wrap.pack(fill="both", expand=True, padx=2, pady=(0, 2))
+
+        dt_cols = ("col1", "col2", "col3", "col4", "col5")
+        self.dt_tree = ttk.Treeview(dt_wrap, columns=dt_cols, show="headings", selectmode="browse", height=8)
+        dt_vsb = ttk.Scrollbar(dt_wrap, orient="vertical", command=self.dt_tree.yview)
+        self.dt_tree.configure(yscrollcommand=dt_vsb.set)
+        self.dt_tree.pack(side="left", fill="both", expand=True)
+        dt_vsb.pack(side="right", fill="y")
+
+        self.dt_tree.tag_configure("mc", background="#fffdf7")
+        self.dt_tree.tag_configure("essay", background="#eef8eb")
+        self.dt_tree.tag_configure("done", background="#eff6ff")
+        self.dt_tree.bind("<Double-1>", self._on_dt_tree_double_click)
+        self._configure_dt_tree_columns("questions")
+        self._on_dt_mode_change()
+
+    # --- TAB 3: Làm Đề Thi handlers ---
+    def _configure_dt_tree_columns(self, view_kind: str):
+        if view_kind == "generated":
+            headers = [
+                ("col1", "STT", 48, False),
+                ("col2", "Mã đề", 90, False),
+                ("col3", "Tên file Word", 260, True),
+                ("col4", "Chế độ", 140, False),
+                ("col5", "Trạng thái (Nhấp đúp để mở)", 220, True),
+            ]
+        else:
+            headers = [
+                ("col1", "STT", 48, False),
+                ("col2", "Phần", 150, False),
+                ("col3", "Nhãn câu", 90, False),
+                ("col4", "Loại câu hỏi", 155, False),
+                ("col5", "Nội dung tóm tắt", 360, True),
+            ]
+        for cid, cname, cw, st in headers:
+            self.dt_tree.heading(cid, text=cname)
+            self.dt_tree.column(cid, width=cw, minwidth=max(40, cw // 2), stretch=st, anchor="w")
+
+    def _on_dt_mode_change(self):
+        is_shuffle = self.var_dt_mode.get() == "shuffle"
+        state = "normal" if is_shuffle else "disabled"
+        self.chk_dt_shuffle_q.config(state=state)
+        self.chk_dt_shuffle_opt.config(state=state)
+        if not is_shuffle and self.var_dt_start_code.get() == 101:
+            self.var_dt_start_code.set(1)
+        elif is_shuffle and self.var_dt_start_code.get() == 1:
+            self.var_dt_start_code.set(101)
+
+    def browse_dt_template(self):
+        path = filedialog.askopenfilename(
+            title="Chọn file Mẫu Đề thi (.docx)",
+            initialdir=self.docs_dir,
+            filetypes=[("Word Documents", "*.docx")],
+        )
+        if path:
+            self.var_dt_template.set(path)
+            base_name = os.path.splitext(os.path.basename(path))[0]
+            out_dir = os.path.dirname(path) or self.docs_dir
+            self.var_dt_output_file.set(os.path.join(out_dir, f"{base_name}_Bo_De.docx"))
+            self.scan_dt_template(sync_counts_from_template=True)
+
+    def _format_bank_display(self, paths: List[str]) -> str:
+        if not paths:
+            return ""
+        if len(paths) == 1:
+            return paths[0]
+        names = ", ".join(os.path.basename(p) for p in paths)
+        return f"({len(paths)} file) {names}"
+
+    def browse_dt_mc_bank(self):
+        paths = filedialog.askopenfilenames(
+            title="Chọn một hoặc nhiều file Thư viện Trắc nghiệm (.docx)",
+            initialdir=self.docs_dir,
+            filetypes=[("Word Documents", "*.docx")],
+        )
+        if paths:
+            self.dt_mc_bank_files = list(paths)
+            self.var_dt_mc_bank.set(self._format_bank_display(self.dt_mc_bank_files))
+            if self.var_dt_template.get().strip():
+                self.scan_dt_template()
+
+    def clear_dt_mc_bank(self):
+        self.dt_mc_bank_files = []
+        self.var_dt_mc_bank.set("")
+        if self.var_dt_template.get().strip():
+            self.scan_dt_template()
+
+    def browse_dt_essay_bank(self):
+        paths = filedialog.askopenfilenames(
+            title="Chọn một hoặc nhiều file Thư viện Tự luận (.docx)",
+            initialdir=self.docs_dir,
+            filetypes=[("Word Documents", "*.docx")],
+        )
+        if paths:
+            self.dt_essay_bank_files = list(paths)
+            self.var_dt_essay_bank.set(self._format_bank_display(self.dt_essay_bank_files))
+            if self.var_dt_template.get().strip():
+                self.scan_dt_template()
+
+    def clear_dt_essay_bank(self):
+        self.dt_essay_bank_files = []
+        self.var_dt_essay_bank.set("")
+        if self.var_dt_template.get().strip():
+            self.scan_dt_template()
+
+    def browse_dt_output_file(self):
+        cur = self.var_dt_output_file.get().strip()
+        init_dir = os.path.dirname(cur) if cur else self.docs_dir
+        init_name = os.path.basename(cur) if cur else "Bo_De_Thi_Hoan_Chinh.docx"
+        path = filedialog.asksaveasfilename(
+            title="Lưu file Đề thi hoàn chỉnh (.docx)",
+            initialdir=init_dir,
+            initialfile=init_name,
+            defaultextension=".docx",
+            filetypes=[("Word Documents", "*.docx")],
+        )
+        if path:
+            self.var_dt_output_file.set(path)
+
+    def scan_dt_template(self, sync_counts_from_template: bool = False):
+        tpl = self.var_dt_template.get().strip()
+        mc_list = list(self.dt_mc_bank_files)
+        es_list = list(self.dt_essay_bank_files)
+        if not tpl or not os.path.exists(tpl):
+            self.var_dt_summary.set("Chưa chọn mẫu đề thi")
+            self.var_dt_status.set("⚠️ Vui lòng chọn file Mẫu Đề thi (.docx) hợp lệ.")
+            return
+        missing_qb = [p for p in (mc_list + es_list) if not os.path.exists(p)]
+        if missing_qb:
+            self.var_dt_summary.set("Không thấy thư viện")
+            self.var_dt_status.set(f"⚠️ Không tìm thấy file thư viện: {os.path.basename(missing_qb[0])}")
+            return
+        try:
+            info = inspect_exam_template(
+                tpl,
+                mc_bank_paths=mc_list,
+                essay_bank_paths=es_list,
+            )
+        except Exception as exc:
+            self.var_dt_summary.set("Lỗi đọc file")
+            self.var_dt_status.set(f"❌ Không đọc được dữ liệu: {exc}")
+            return
+
+        if sync_counts_from_template and info["template_question_count"] > 0:
+            self.var_dt_mc_count.set(info["template_mc_count"])
+            self.var_dt_essay_count.set(info["template_essay_count"])
+
+        self._dt_generated_files = []
+        self._configure_dt_tree_columns("questions")
+        if info["source_type"] == "bank":
+            src_label = f"Thư viện ({info['bank_file_count']} file)"
+        else:
+            src_label = "đề mẫu"
+        self.lbl_dt_table_title.config(text=f"Xem trước danh sách câu hỏi từ {src_label}:")
+        for item in self.dt_tree.get_children():
+            self.dt_tree.delete(item)
+
+        for q in info["questions_preview"]:
+            tag = "mc" if q["option_count"] > 0 else "essay"
+            self.dt_tree.insert(
+                "",
+                "end",
+                values=(q["index"], q["section"], q["label"], q["type"], q["snippet"]),
+                tags=(tag,),
+            )
+
+        total_q = info["total_questions"]
+        mc_q = info["mc_questions"]
+        es_q = info["essay_questions"]
+        self.var_dt_summary.set(f"Nguồn ({src_label}): {total_q} câu ({mc_q} TN, {es_q} TL)")
+        if total_q == 0:
+            self.var_dt_status.set(
+                f"⚠️ Chưa nhận diện được câu hỏi (Câu 1, Bài 1...) trong {src_label}. Bạn vẫn có thể dùng chế độ 'Giữ nguyên mẫu có sẵn'."
+            )
+        else:
+            self.var_dt_status.set(
+                f"✅ Đã quét xong {src_label}: {total_q} câu hỏi ({mc_q} trắc nghiệm, {es_q} tự luận). Sẵn sàng tạo bộ đề!"
+            )
+
+    def start_generate_dethi(self):
+        tpl = self.var_dt_template.get().strip()
+        mc_list = list(self.dt_mc_bank_files)
+        es_list = list(self.dt_essay_bank_files)
+        out_file = self.var_dt_output_file.get().strip()
+        mode = self.var_dt_mode.get()
+
+        if not tpl or not os.path.exists(tpl):
+            messagebox.showwarning("Thiếu file mẫu", "Vui lòng chọn file Mẫu Đề thi (.docx)!")
+            return
+        missing_qb = [p for p in (mc_list + es_list) if not os.path.exists(p)]
+        if missing_qb:
+            messagebox.showwarning(
+                "Thiếu thư viện câu hỏi",
+                f"File Thư viện câu hỏi không tồn tại:\n{missing_qb[0]}",
+            )
+            return
+        if not out_file:
+            messagebox.showwarning("Thiếu đường dẫn lưu", "Vui lòng chọn đường dẫn lưu file Đề thi (.docx)!")
+            return
+        if not out_file.lower().endswith(".docx"):
+            out_file += ".docx"
+            self.var_dt_output_file.set(out_file)
+        try:
+            num_sets = int(self.var_dt_num_sets.get())
+            if num_sets < 1 or num_sets > 100:
+                raise ValueError
+        except Exception:
+            messagebox.showwarning("Số bộ đề không hợp lệ", "Vui lòng nhập số bộ đề từ 1 đến 100.")
+            return
+        try:
+            start_code = int(self.var_dt_start_code.get())
+        except Exception:
+            start_code = 101 if mode == "shuffle" else 1
+        try:
+            mc_cnt = max(0, int(self.var_dt_mc_count.get()))
+        except Exception:
+            mc_cnt = 0
+        try:
+            es_cnt = max(0, int(self.var_dt_essay_count.get()))
+        except Exception:
+            es_cnt = 0
+
+        shuffle_q = self.var_dt_shuffle_q.get()
+        shuffle_opt = self.var_dt_shuffle_opt.get()
+        update_code = self.var_dt_update_code.get()
+        font_opt = self.var_dt_font.get()
+
+        self.btn_dt_run.config(state="disabled")
+        self.var_dt_status.set(f"⏳ Đang gộp {num_sets} bộ đề vào 1 file Word... Vui lòng chờ.")
+
+        def worker():
+            try:
+                res = generate_exams(
+                    template_path=tpl,
+                    output_path=out_file,
+                    num_sets=num_sets,
+                    mode=mode,
+                    shuffle_questions=shuffle_q,
+                    shuffle_options=shuffle_opt,
+                    update_exam_code=update_code,
+                    start_code=start_code,
+                    font_name=font_opt,
+                    mc_bank_paths=mc_list,
+                    essay_bank_paths=es_list,
+                    mc_count=mc_cnt,
+                    essay_count=es_cnt,
+                )
+                self.after(0, lambda r=res: self._on_dt_success(r))
+            except Exception as exc:
+                self.after(0, lambda e=str(exc): self._on_dt_error(e))
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_dt_success(self, res: dict):
+        self.btn_dt_run.config(state="normal")
+        self.last_dt_output_dir = res["output_dir"]
+        self._dt_generated_files = res["generated_files"]
+        self.last_dt_first_file = res.get("output_path") or (
+            self._dt_generated_files[0]["file_path"] if self._dt_generated_files else ""
+        )
+
+        self.btn_dt_open_first.config(state="normal" if self.last_dt_first_file else "disabled")
+        self.btn_dt_open_dir.config(state="normal" if self.last_dt_first_file else "disabled")
+
+        self._configure_dt_tree_columns("generated")
+        self.lbl_dt_table_title.config(
+            text="Danh sách các Mã đề đã gộp chung trong 1 file Word (nhấp đúp dòng bất kỳ để mở):"
+        )
+        for item in self.dt_tree.get_children():
+            self.dt_tree.delete(item)
+        for f_info in self._dt_generated_files:
+            self.dt_tree.insert(
+                "",
+                "end",
+                iid=str(f_info["set_index"]),
+                values=(
+                    f_info["set_index"],
+                    f_info["code"],
+                    f_info["filename"],
+                    f_info["mode_label"],
+                    f"Đã gộp ({f_info['question_count']} câu)",
+                ),
+                tags=("done",),
+            )
+
+        mode_vn = "Xáo trộn đề thi" if res["mode"] == "shuffle" else "Giữ nguyên mẫu có sẵn"
+        codes_str = ", ".join(f["code"] for f in self._dt_generated_files)
+        self.var_dt_status.set(
+            f"✅ Hoàn tất! Đã xuất chung {res['num_sets']} mã đề ({codes_str}) vào 1 file Word  →  {self.last_dt_first_file}"
+        )
+        messagebox.showinfo(
+            "Thành công!",
+            f"Đã xuất chung {res['num_sets']} bộ đề ({mode_vn}) vào 1 file Word:\n{self.last_dt_first_file}\n\n"
+            f"• Các mã đề: {codes_str}\n"
+            f"• Số câu mỗi đề: {res['total_questions']} câu",
+        )
+
+    def _on_dt_error(self, err_msg: str):
+        self.btn_dt_run.config(state="normal")
+        self.var_dt_status.set(f"❌ Lỗi: {err_msg}")
+        messagebox.showerror("Lỗi tạo đề thi", err_msg)
+
+    def _on_dt_tree_double_click(self, _event=None):
+        sel = self.dt_tree.selection()
+        if not sel or not self._dt_generated_files:
+            return
+        try:
+            idx = int(sel[0]) - 1
+            if 0 <= idx < len(self._dt_generated_files):
+                fpath = self._dt_generated_files[idx]["file_path"]
+                if os.path.exists(fpath):
+                    os.startfile(fpath)
+        except Exception:
+            pass
+
+    def open_dt_first_file(self):
+        if self.last_dt_first_file and os.path.exists(self.last_dt_first_file):
+            os.startfile(self.last_dt_first_file)
+
+    def open_dt_output_dir(self):
+        if self.last_dt_first_file and os.path.exists(self.last_dt_first_file):
+            subprocess.Popen(["explorer", "/select,", os.path.normpath(self.last_dt_first_file)])
+        elif self.last_dt_output_dir and os.path.exists(self.last_dt_output_dir):
+            os.startfile(self.last_dt_output_dir)
+
     def _build_thongtin_tab(self, parent):
-        """Build Tab 4 ('Thông Tin') displaying BIDV & VietQR banking card matching the reference photo."""
-        outer = ttk.Frame(parent, style="SoftSection.TFrame", padding=(18, 12))
+        """Build Tab 5 ('Thông Tin') with balanced 2-column Author/Copyright & BIDV VietQR cards."""
+        outer = ttk.Frame(parent, style="SoftSection.TFrame", padding=(24, 16))
         outer.pack(fill="both", expand=True)
 
         center_wrap = tk.Frame(outer, bg="#fffdf7")
-        center_wrap.place(relx=0.5, rely=0.5, anchor="center")
+        center_wrap.pack(expand=True, fill="x", padx=24, pady=8)
+        center_wrap.columnconfigure(0, weight=1, uniform="tt_col")
+        center_wrap.columnconfigure(1, minsize=24)
+        center_wrap.columnconfigure(2, weight=1, uniform="tt_col")
+        center_wrap.rowconfigure(0, weight=1)
 
-        bank_card = tk.Frame(center_wrap, bg="#fffdf7", padx=24, pady=10)
-        bank_card.pack()
+        # Left Card: Author & Copyright Notice (rounded TintCard.TFrame)
+        notice_card = ttk.Frame(center_wrap, style="TintCard.TFrame", padding=(24, 20))
+        notice_card.grid(row=0, column=0, sticky="nsew")
+
+        tk.Label(
+            notice_card,
+            text="📜 THÔNG TIN TÁC GIẢ & BẢN QUYỀN",
+            bg="#f5eede",
+            fg="#78350f",
+            font=("Segoe UI", 11, "bold"),
+            anchor="w",
+        ).pack(fill="x", pady=(0, 8))
+
+        tk.Frame(notice_card, bg="#d8cbb0", height=1).pack(fill="x", pady=(0, 14))
+
+        author_hdr = tk.Frame(notice_card, bg="#f5eede")
+        author_hdr.pack(anchor="w", pady=(0, 10))
+        tk.Label(
+            author_hdr,
+            text="Người viết ứng dụng:",
+            bg="#f5eede",
+            fg="#6b5e4b",
+            font=("Segoe UI", 10),
+        ).pack(side="left")
+        tk.Label(
+            author_hdr,
+            text="Nguyễn Thanh",
+            bg="#f5eede",
+            fg="#b45309",
+            font=("Segoe UI", 13, "bold"),
+        ).pack(side="left", padx=(6, 0))
+
+        tk.Label(
+            notice_card,
+            text="Auto Quản Lý Lớp Học • Quét mã QR Zalo bên phải để kết nối & hỗ trợ sử dụng.",
+            bg="#f5eede",
+            fg="#3d3222",
+            font=("Segoe UI", 10),
+            justify="left",
+            wraplength=430,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 10))
+
+        tk.Label(
+            notice_card,
+            text="© 2026 Nguyễn Thanh. Bản quyền thuộc về tác giả.",
+            bg="#f5eede",
+            fg="#6b5e4b",
+            font=("Segoe UI", 9, "italic"),
+            justify="left",
+            wraplength=430,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 14))
+
+        # Rounded warning pill inside notice_card
+        warn_canvas = tk.Canvas(notice_card, bg="#f5eede", highlightthickness=0, bd=0, height=62)
+        warn_canvas.pack(fill="x", side="bottom", pady=(6, 0))
+        warn_lbl = tk.Label(
+            warn_canvas,
+            text="⚠️ Lưu ý bản quyền: 1 key chỉ sử dụng được cho 1 máy theo mã máy và tuyệt đối không share mã key cho người khác.",
+            bg="#fef2f2",
+            fg="#b91c1c",
+            font=("Segoe UI", 9, "bold"),
+            justify="left",
+            wraplength=400,
+            anchor="w",
+        )
+        warn_win = warn_canvas.create_window(12, 10, window=warn_lbl, anchor="nw")
+
+        def _draw_warn_pill(_e=None):
+            w = warn_canvas.winfo_width()
+            if w < 40:
+                return
+            warn_lbl.configure(wraplength=max(200, w - 28))
+            warn_canvas.update_idletasks()
+            h = max(48, warn_lbl.winfo_reqheight() + 20)
+            warn_canvas.configure(height=h)
+            warn_canvas.itemconfigure(warn_win, width=max(180, w - 24))
+            warn_canvas.delete("pill")
+            r = 12
+            x1, y1, x2, y2 = 1, 1, w - 2, h - 2
+            pts = [
+                x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r,
+                x2, y2 - r, x2, y2, x2 - r, y2, x1 + r, y2,
+                x1, y2, x1, y2 - r, x1, y1 + r, x1, y1,
+            ]
+            warn_canvas.create_polygon(pts, smooth=True, fill="#fef2f2", outline="#fecaca", width=1, tags="pill")
+            warn_canvas.tag_lower("pill")
+
+        warn_canvas.bind("<Configure>", _draw_warn_pill)
+
+        # Center subtle divider
+        tk.Frame(center_wrap, bg="#e2d7c1", width=1).grid(row=0, column=1, sticky="ns", pady=8)
+
+        # Right Card: BIDV & VietQR (rounded BankCard.TFrame)
+        bank_card = ttk.Frame(center_wrap, style="BankCard.TFrame", padding=(24, 16))
+        bank_card.grid(row=0, column=2, sticky="nsew")
+        bank_inner = tk.Frame(bank_card, bg="#fffdf7")
+        bank_inner.pack(expand=True, anchor="center")
         imgs = []
         bank_card._imgs = imgs  # Keep PhotoImage references alive
 
@@ -1988,23 +2873,27 @@ class AutoGiaoAnApp(tk.Tk):
         if os.path.exists(logos_path):
             logos_img = tk.PhotoImage(file=logos_path)
             imgs.append(logos_img)
-            tk.Label(bank_card, image=logos_img, bg="#fffdf7", bd=0).pack(pady=(0, 10))
+            tk.Label(bank_inner, image=logos_img, bg="#fffdf7", bd=0).pack(pady=(0, 8))
 
         qr_path = os.path.join(BUNDLE_DIR, "assets", "bank_qr.png")
         if os.path.exists(qr_path):
             qr_img = tk.PhotoImage(file=qr_path)
-            imgs.append(qr_img)
-            tk.Label(bank_card, image=qr_img, bg="#fffdf7", bd=0).pack(pady=(0, 10))
+            qr_compact = qr_img.zoom(3, 3).subsample(4, 4)
+            imgs.extend([qr_img, qr_compact])
+            self._bank_qr_img_full = qr_img
+            self._bank_qr_img_compact = qr_compact
+            self._bank_qr_lbl = tk.Label(bank_inner, image=qr_img, bg="#fffdf7", bd=0)
+            self._bank_qr_lbl.pack(pady=(0, 8))
 
         tk.Label(
-            bank_card,
+            bank_inner,
             text="NGUYỄN MINH THANH",
             bg="#fffdf7",
             fg="#111827",
             font=("Segoe UI", 13, "bold"),
         ).pack(pady=(0, 4))
 
-        acct_row = tk.Frame(bank_card, bg="#fffdf7")
+        acct_row = tk.Frame(bank_inner, bg="#fffdf7")
         acct_row.pack(pady=(0, 4))
         tk.Label(
             acct_row,
@@ -2025,7 +2914,7 @@ class AutoGiaoAnApp(tk.Tk):
         btn_copy_stk.pack(side="left")
 
         tk.Label(
-            bank_card,
+            bank_inner,
             text="BIDV-CN KHANH HOA PGD VINH HAI",
             bg="#fffdf7",
             fg="#6b7280",
@@ -2049,6 +2938,23 @@ class AutoGiaoAnApp(tk.Tk):
             tk.Label(footer_card, image=acc_img, bg="#fffdf7", bd=0).pack(side="left", fill="y", padx=(0, 12), pady=4)
         else:
             tk.Frame(footer_card, bg="#b45309", width=4).pack(side="left", fill="y", padx=(0, 12))
+
+        # Pack right-side Zalo QR & divider BEFORE left_info so QR image is never pushed off-screen
+        qr_path = os.path.join(BUNDLE_DIR, "assets", "zalo_qr.png")
+        if os.path.exists(qr_path):
+            qr_card = ttk.Frame(footer_card, style="TintCard.TFrame", padding=(8, 8))
+            qr_card.pack(side="right")
+            qr_img = tk.PhotoImage(file=qr_path).subsample(2, 2)
+            imgs.append(qr_img)
+            tk.Label(qr_card, image=qr_img, bg="#f5eede").pack()
+            tk.Label(
+                qr_card,
+                text="Zalo: Nguyễn Thanh",
+                bg="#f5eede",
+                fg="#78350f",
+                font=("Segoe UI", 8, "bold"),
+            ).pack(pady=(3, 0))
+            tk.Frame(footer_card, bg="#e2d7c1", width=1).pack(side="right", fill="y", padx=12, pady=4)
 
         left_info = tk.Frame(footer_card, bg="#fffdf7")
         left_info.pack(side="left", fill="both", expand=True)
@@ -2122,22 +3028,16 @@ class AutoGiaoAnApp(tk.Tk):
         tk.Label(hours_row, text="Giờ làm việc :", bg="#fffdf7", fg="#6b5e4b", font=("Segoe UI", 9)).pack(side="left")
         tk.Label(hours_row, text="14h00 - 22h00", bg="#fffdf7", fg="#b45309", font=("Segoe UI", 9, "bold")).pack(side="left", padx=(5, 0))
 
-        tk.Frame(footer_card, bg="#e2d7c1", width=1).pack(side="left", fill="y", padx=12, pady=4)
-
-        qr_path = os.path.join(BUNDLE_DIR, "assets", "zalo_qr.png")
-        if os.path.exists(qr_path):
-            qr_card = ttk.Frame(footer_card, style="TintCard.TFrame", padding=(8, 8))
-            qr_card.pack(side="right")
-            qr_img = tk.PhotoImage(file=qr_path).subsample(2, 2)
-            imgs.append(qr_img)
-            tk.Label(qr_card, image=qr_img, bg="#f5eede").pack()
-            tk.Label(
-                qr_card,
-                text="Zalo: Nguyễn Thanh",
-                bg="#f5eede",
-                fg="#78350f",
-                font=("Segoe UI", 8, "bold"),
-            ).pack(pady=(3, 0))
+    def _attach_responsive_scaling(self, win: tk.Toplevel, base_w: int, base_h: int, min_w: int, min_h: int):
+        """Center a Toplevel dialog at its fixed size and lock resizing."""
+        sw = max(800, win.winfo_screenwidth())
+        sh = max(600, win.winfo_screenheight())
+        init_w = min(base_w, max(min_w, sw - 40))
+        init_h = min(base_h, max(min_h, sh - 60))
+        pos_x = max(0, (sw - init_w) // 2)
+        pos_y = max(0, (sh - init_h) // 2 - 15)
+        win.geometry(f"{init_w}x{init_h}+{pos_x}+{pos_y}")
+        win.resizable(False, False)
 
     def _prompt_activation_dialog(self, init_msg: str = "", exit_on_cancel: bool = False):
         """Show clean warm-cream Activation / License Info modal bound to this PC's HWID."""
@@ -2146,8 +3046,6 @@ class AutoGiaoAnApp(tk.Tk):
 
         dlg = tk.Toplevel(self)
         dlg.title("Kích hoạt Bản quyền - Quản Lý Lớp Học")
-        dlg.geometry("1010x615")
-        dlg.resizable(False, False)
         dlg.configure(bg="#efe6d2")
         if getattr(self, "_app_icon_img", None):
             try:
@@ -2199,7 +3097,7 @@ class AutoGiaoAnApp(tk.Tk):
         # Key input
         tk.Label(card, text="Nhập Key kích hoạt:", bg="#fffdf7", fg="#2c2419", font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
         txt_key = tk.Text(card, height=4, font=("Consolas", 9), wrap="word", relief="solid", bd=1)
-        txt_key.pack(fill="x", pady=(4, 6))
+        txt_key.pack(fill="both", expand=True, pady=(4, 6))
         if self.license_info is not None and not exit_on_cancel:
             txt_key.insert("1.0", self.license_info.key)
 
@@ -2252,6 +3150,7 @@ class AutoGiaoAnApp(tk.Tk):
         # Author contact footer directly underneath activation buttons
         self._build_author_footer(card, pack_side="bottom", pady=(6, 0), wrap_in_card=False)
 
+        self._attach_responsive_scaling(dlg, base_w=1010, base_h=630, min_w=720, min_h=500)
         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
         self.wait_window(dlg)
         return result_box["info"]
@@ -2374,8 +3273,6 @@ class AutoGiaoAnApp(tk.Tk):
 
         dlg = tk.Toplevel(self)
         dlg.title(f"Thông báo cập nhật mới v{mf.version} - {APP_DISPLAY_NAME}")
-        dlg.geometry("610x490")
-        dlg.resizable(False, False)
         dlg.configure(bg="#efe6d2")
         if getattr(self, "_app_icon_img", None):
             try:
@@ -2483,6 +3380,7 @@ class AutoGiaoAnApp(tk.Tk):
 
         btn_update.config(command=lambda: self._start_download_update(dlg, mf, prog, v_st, lbl_st, set_busy))
 
+        self._attach_responsive_scaling(dlg, base_w=640, base_h=500, min_w=500, min_h=400)
         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
         try:
             self.wait_window(dlg)
@@ -2502,8 +3400,6 @@ class AutoGiaoAnApp(tk.Tk):
             dlg.title(f"🎉 Có bản cập nhật mới v{initial_manifest.version} - {APP_DISPLAY_NAME}")
         else:
             dlg.title(f"Cập nhật phần mềm - {APP_DISPLAY_NAME}")
-        dlg.geometry("700x505")
-        dlg.resizable(False, False)
         dlg.configure(bg="#efe6d2")
         if getattr(self, "_app_icon_img", None):
             try:
@@ -2568,7 +3464,7 @@ class AutoGiaoAnApp(tk.Tk):
         )
         lbl_notes_hdr.pack(fill="x")
         txt_notes = tk.Text(card, height=5, font=("Segoe UI", 9), bg="#fffdf7", fg="#4b3f2f", wrap="word", relief="solid", bd=1)
-        txt_notes.pack(fill="x", pady=(3, 10))
+        txt_notes.pack(fill="both", expand=True, pady=(3, 10))
         init_notes = (initial_manifest.notes or f"Phiên bản mới v{initial_manifest.version}") if has_new_init else APP_CHANGELOG
         txt_notes.insert("1.0", init_notes)
         txt_notes.config(state="disabled")
@@ -2700,6 +3596,7 @@ class AutoGiaoAnApp(tk.Tk):
         close_txt = "Để sau" if startup_popup and has_new_init else "Đóng"
         ttk.Button(bottom_bar, text=close_txt, style="Slate.TButton", command=dlg.destroy).pack(side="right")
 
+        self._attach_responsive_scaling(dlg, base_w=720, base_h=530, min_w=560, min_h=420)
         dlg.protocol("WM_DELETE_WINDOW", dlg.destroy)
         try:
             self.wait_window(dlg)
